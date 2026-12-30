@@ -1,13 +1,30 @@
 import mysql from 'mysql2/promise';
+import { existsSync } from 'node:fs';
 import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 
 export type Db = Pool;
 export type Conn = Pool | PoolConnection;
 export type Row = RowDataPacket & Record<string, unknown>;
 
+const SOCKETS = ['/var/lib/mysql/mysql.sock', '/run/mysqld/mysqld.sock', '/var/run/mysqld/mysqld.sock', '/tmp/mysql.sock'];
+
+/**
+ * cPanel MySQL 8: caching_sha2_password TCP (TLSsiz) ulanishda parolni rad etadi.
+ * Baza shu serverda bo'lsa — unix socket orqali ulanamiz (xavfsiz, tezroq).
+ */
+export function localSocket(url: string, exists: (p: string) => boolean = existsSync): string | undefined {
+  let u: URL;
+  try { u = new URL(url); } catch { return undefined; }
+  if (u.searchParams.has('socketPath') || u.searchParams.has('ssl')) return undefined;
+  if (!['localhost', '127.0.0.1', '::1', '[::1]'].includes(u.hostname)) return undefined;
+  return SOCKETS.find((p) => exists(p));
+}
+
 export function createDb(url: string): Pool {
+  const socketPath = process.env.NODE_ENV === 'test' ? undefined : localSocket(url);
   return mysql.createPool({
     uri: url,
+    ...(socketPath ? { socketPath } : {}),
     connectionLimit: 8,
     timezone: 'Z',
     dateStrings: false,
