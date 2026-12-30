@@ -3,7 +3,8 @@ import { z } from 'zod';
 /** Muhit o'zgaruvchilari. Maxfiy qiymatlar faqat serverdagi .env da (repoda yo'q). */
 const schema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
-  PORT: z.coerce.number().int().positive().default(3000),
+  /** raqam yoki Passenger bergan unix socket yo'li */
+  PORT: z.string().trim().min(1).default('3000'),
   HOST: z.string().default('127.0.0.1'),
   DATABASE_URL: z.string().min(1),
   /** kamida 32 belgi: sozlamalarni (bot tokeni) shifrlash va sessiyalar uchun */
