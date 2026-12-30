@@ -14,15 +14,16 @@ jobs:
     timeout-minutes: 20
     services:
       mysql:
-        image: mysql:8.4
+        # cPanel hostingdagi kabi MariaDB
+        image: mariadb:11.4
         env:
-          MYSQL_ROOT_PASSWORD: root
-          MYSQL_DATABASE: konkurs_test
-          MYSQL_USER: konkurs
-          MYSQL_PASSWORD: konkurs
+          MARIADB_ROOT_PASSWORD: root
+          MARIADB_DATABASE: konkurs_test
+          MARIADB_USER: konkurs
+          MARIADB_PASSWORD: konkurs
         ports: ['3306:3306']
         options: >-
-          --health-cmd="mysqladmin ping -h 127.0.0.1 -proot" --health-interval=5s --health-timeout=5s --health-retries=20
+          --health-cmd="healthcheck.sh --connect --innodb_initialized" --health-interval=5s --health-timeout=5s --health-retries=20
     env:
       TEST_DATABASE_URL: mysql://konkurs:konkurs@127.0.0.1:3306/konkurs_test
     steps:
