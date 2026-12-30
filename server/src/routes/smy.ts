@@ -1,6 +1,7 @@
 import { randomInt } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest, RouteShorthandOptions } from 'fastify';
+import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { T } from '../bot/texts.js';
 import type { Ctx } from '../context.js';
@@ -50,16 +51,26 @@ export function smyRoutes(app: FastifyInstance, ctx: Ctx): void {
       if (seenSigs.size > 2000) for (const [k, t] of seenSigs) if (now - t > MAX_SKEW) seenSigs.delete(k);
       req.smyActor = actor || 'SMY';
     });
-    register(r, ctx);
+    register(r, ctx, () => ({}), true);
+    panelUserRoutes(r, ctx);
   }, { prefix: SMY_PREFIX });
 }
 
 const n = (v: unknown): number => Number(v ?? 0);
 const bad = (reply: FastifyReply, error: string, status = 400) => reply.code(status).send({ error });
 
-function register(r: FastifyInstance, ctx: Ctx): void {
+/** Panel ruxsatlari: SMY Control har bir hisob uchun yoqadi/o'chiradi. Ko'rish — doim bor. */
+export const PERMS = ['moderate', 'export', 'draw', 'broadcast'] as const;
+export type Perm = 'view' | (typeof PERMS)[number];
+export type Need = (perm: Perm) => RouteShorthandOptions;
+
+/**
+ * Umumiy endpointlar. SMY (`full`) — hammasi; zavod paneli — faqat ko'rish va ruxsat berilganlari
+ * (sozlamalar, bot, jurnal, hisoblar faqat SMY'da).
+ */
+export function register(r: FastifyInstance, ctx: Ctx, need: Need, full: boolean): void {
   /** Umumiy holat: raqamlar, bot, navbat, kunlik grafik. */
-  r.get('/status', async () => {
+  r.get('/status', need('view'), async () => {
     const s = await ctx.settings.get();
     const sec = await ctx.settings.secrets();
     const c = await one(ctx.db, `SELECT
@@ -89,7 +100,7 @@ function register(r: FastifyInstance, ctx: Ctx): void {
   });
 
   /** Ishtirokchilar ro'yxati (qidiruv: raqam, ism, telefon, @username). */
-  r.get('/participants', async (req) => {
+  r.get('/participants', need('view'), async (req) => {
     const q = z.object({
       q: z.string().max(60).optional(),
       status: z.enum(['active', 'suspicious', 'cancelled', 'all']).default('all'),
@@ -118,7 +129,7 @@ function register(r: FastifyInstance, ctx: Ctx): void {
     return { total, page: q.page, size: q.size, items: rows.map(row) };
   });
 
-  r.get('/participants/:id', async (req, reply) => {
+  r.get('/participants/:id', need('view'), async (req, reply) => {
     const id = Number((req.params as { id: string }).id);
     const p = await one(ctx.db,
       `SELECT p.id, p.code, p.seq, p.status, p.screen_score, p.note, p.created_at, u.tg_id, u.username, u.full_name, u.phone, u.bot_blocked,
@@ -131,7 +142,7 @@ function register(r: FastifyInstance, ctx: Ctx): void {
   });
 
   /** Holat: tasdiqlash (active), shubhali, bekor qilish. Ixtiyoriy — ishtirokchiga xabar. */
-  r.post('/participants/:id/status', async (req, reply) => {
+  r.post('/participants/:id/status', need('moderate'), async (req, reply) => {
     const id = Number((req.params as { id: string }).id);
     const b = z.object({ status: z.enum(['active', 'suspicious', 'cancelled']), note: z.string().trim().max(250).default(''), notify: z.boolean().default(false) }).parse(req.body);
     const p = await one<{ code: string; tg_id: number; status: string }>(ctx.db, 'SELECT p.code, p.status, u.tg_id FROM participants p JOIN users u ON u.id = p.user_id WHERE p.id = ?', [id]);
@@ -147,7 +158,7 @@ function register(r: FastifyInstance, ctx: Ctx): void {
   });
 
   /** Belgi qo'yilgan rasm (Telegramdan server orqali — token brauzerga chiqmaydi). */
-  r.get('/photos/:id', async (req, reply) => {
+  r.get('/photos/:id', need('view'), async (req, reply) => {
     const id = Number((req.params as { id: string }).id);
     const ph = await one<{ telegram_file_id: string | null; tmp_path: string | null }>(ctx.db, 'SELECT telegram_file_id, tmp_path FROM photos WHERE id = ?', [id]);
     if (!ph) return bad(reply, 'not_found', 404);
@@ -161,20 +172,25 @@ function register(r: FastifyInstance, ctx: Ctx): void {
     return reply.header('content-type', 'image/jpeg').header('cache-control', 'private, max-age=3600').send(data);
   });
 
-  r.post('/photos/:id/retry', async (req) => {
+  if (full) r.post('/photos/:id/retry', async (req) => {
     const id = Number((req.params as { id: string }).id);
     await run(ctx.db, "UPDATE photos SET status = IF(telegram_file_id IS NULL, 'queued', 'stored'), attempts = 0, next_try_at = UTC_TIMESTAMP(3) WHERE id = ? AND status = 'failed'", [id]);
     ctx.kick();
     return { ok: true };
   });
 
-  r.get('/rejections', async () => {
+  r.get('/rejections', need('view'), async () => {
     const items = await all(ctx.db,
       `SELECT r.id, r.reason, r.score, r.created_at, u.full_name, u.username, u.phone FROM photo_rejections r JOIN users u ON u.id = r.user_id
        ORDER BY r.id DESC LIMIT 100`);
     return { items: items.map((x) => ({ id: n(x.id), reason: x.reason, score: x.score === null ? null : n(x.score), createdAt: x.created_at, name: x.full_name, username: x.username, phone: x.phone ? nicePhone(String(x.phone)) : null })) };
   });
 
+  if (full) smyOnly(r, ctx);
+  registerRest(r, ctx, need, full);
+}
+
+function smyOnly(r: FastifyInstance, ctx: Ctx): void {
   // --- sozlamalar ---
   r.get('/settings', async () => {
     const sec = await ctx.settings.secrets();
@@ -250,11 +266,14 @@ function register(r: FastifyInstance, ctx: Ctx): void {
     return { ok: true, bannerFileId: fileId };
   });
 
+}
+
+function registerRest(r: FastifyInstance, ctx: Ctx, need: Need, full: boolean): void {
   // --- e'lonlar ---
-  r.get('/broadcasts', async () => ({ items: (await all(ctx.db, 'SELECT id, actor, audience, LEFT(text, 300) AS text, status, total, sent, failed, created_at, finished_at FROM broadcasts ORDER BY id DESC LIMIT 30')).map((x) => ({
+  r.get('/broadcasts', need('broadcast'), async () => ({ items: (await all(ctx.db, 'SELECT id, actor, audience, LEFT(text, 300) AS text, status, total, sent, failed, created_at, finished_at FROM broadcasts ORDER BY id DESC LIMIT 30')).map((x) => ({
     id: n(x.id), actor: x.actor, audience: x.audience, text: x.text, status: x.status, total: n(x.total), sent: n(x.sent), failed: n(x.failed), createdAt: x.created_at, finishedAt: x.finished_at,
   })) }));
-  r.post('/broadcasts', async (req, reply) => {
+  r.post('/broadcasts', need('broadcast'), async (req, reply) => {
     const b = z.object({ audience: z.enum(['participants', 'registered', 'all']), text: z.string().trim().min(2).max(4000) }).safeParse(req.body);
     if (!b.success) return bad(reply, 'invalid');
     if (await one(ctx.db, "SELECT id FROM broadcasts WHERE status = 'running' LIMIT 1")) return bad(reply, 'running', 409);
@@ -265,7 +284,7 @@ function register(r: FastifyInstance, ctx: Ctx): void {
     ctx.kick();
     return { id: res.insertId, total };
   });
-  r.post('/broadcasts/:id/stop', async (req) => {
+  r.post('/broadcasts/:id/stop', need('broadcast'), async (req) => {
     const id = Number((req.params as { id: string }).id);
     await run(ctx.db, "UPDATE broadcasts SET status = 'stopped', finished_at = UTC_TIMESTAMP(3) WHERE id = ? AND status = 'running'", [id]);
     await audit(ctx, req.smyActor ?? null, 'broadcast.stop', String(id));
@@ -273,11 +292,11 @@ function register(r: FastifyInstance, ctx: Ctx): void {
   });
 
   // --- g'oliblarni aniqlash (tasodifiy, kriptografik) ---
-  r.get('/draws', async () => ({ items: (await all(ctx.db, 'SELECT id, actor, title, winners_count, pool_size, include_suspicious, result, created_at FROM draws ORDER BY id DESC LIMIT 20')).map((x) => ({
+  r.get('/draws', need('view'), async () => ({ items: (await all(ctx.db, 'SELECT id, actor, title, winners_count, pool_size, include_suspicious, result, created_at FROM draws ORDER BY id DESC LIMIT 20')).map((x) => ({
     id: n(x.id), actor: x.actor, title: x.title, winnersCount: n(x.winners_count), poolSize: n(x.pool_size), includeSuspicious: !!x.include_suspicious,
     winners: typeof x.result === 'string' ? JSON.parse(x.result) : x.result, createdAt: x.created_at,
   })) }));
-  r.post('/draws', async (req, reply) => {
+  r.post('/draws', need('draw'), async (req, reply) => {
     const b = z.object({ title: z.string().trim().min(2).max(120), count: z.number().int().min(1).max(100), includeSuspicious: z.boolean().default(false), excludePrevious: z.boolean().default(true) }).safeParse(req.body);
     if (!b.success) return bad(reply, 'invalid');
     const statuses = b.data.includeSuspicious ? ['active', 'suspicious'] : ['active'];
@@ -302,12 +321,12 @@ function register(r: FastifyInstance, ctx: Ctx): void {
     return { id: res.insertId, poolSize: pool.length, winners };
   });
 
-  r.get('/logs', async () => ({ items: (await all(ctx.db, 'SELECT id, actor, action, target, details, created_at FROM admin_logs ORDER BY id DESC LIMIT 100')).map((x) => ({
+  if (full) r.get('/logs', async () => ({ items: (await all(ctx.db, 'SELECT id, actor, action, target, details, created_at FROM admin_logs ORDER BY id DESC LIMIT 100')).map((x) => ({
     id: n(x.id), actor: x.actor, action: x.action, target: x.target, details: x.details, createdAt: x.created_at,
   })) }));
 
   /** CSV (Excel'da ochiladi): barcha ishtirokchilar. */
-  r.get('/export.csv', async (req, reply) => {
+  r.get('/export.csv', need('export'), async (req, reply) => {
     const rows = await all(ctx.db, `SELECT p.code, p.status, p.screen_score, p.created_at, u.full_name, u.phone, u.username, u.tg_id
       FROM participants p JOIN users u ON u.id = p.user_id ORDER BY p.seq`);
     const cell = (v: unknown) => { const s = v === null || v === undefined ? '' : String(v); return /[";\n\r]|^[=+\-@]/.test(s) ? `"${s.replace(/^([=+\-@])/, "'$1").replace(/"/g, '""')}"` : s; };
@@ -325,6 +344,78 @@ function row(p: Record<string, unknown>) {
     name: (p.full_name as string | null) ?? '', phone: nicePhone(String(p.phone ?? '')), botBlocked: !!p.bot_blocked,
     photoId: p.photo_id ? n(p.photo_id) : null, photoStatus: (p.photo_status as string | null) ?? null,
   };
+}
+
+// --- zavod paneli hisoblari (faqat SMY) ---
+const permsSchema = z.object({ moderate: z.boolean(), export: z.boolean(), draw: z.boolean(), broadcast: z.boolean() });
+export type Perms = z.infer<typeof permsSchema>;
+export const NO_PERMS: Perms = { moderate: false, export: false, draw: false, broadcast: false };
+export function parsePerms(v: unknown): Perms {
+  try { const p = permsSchema.partial().parse(typeof v === 'string' ? JSON.parse(v) : v); return { ...NO_PERMS, ...p }; } catch { return { ...NO_PERMS }; }
+}
+const loginSchema = z.string().trim().toLowerCase().regex(/^[a-z0-9._-]{3,40}$/);
+const passwordSchema = z.string().min(8).max(100);
+const nameSchema = z.string().trim().min(2).max(80);
+export const BCRYPT_COST = 10;
+
+function panelUserRoutes(r: FastifyInstance, ctx: Ctx): void {
+  r.get('/panel-users', async () => {
+    const rows = await all(ctx.db, `SELECT u.id, u.login, u.name, u.perms, u.disabled, u.locked_until, u.last_login_at, u.last_login_ip, u.created_at,
+      (SELECT COUNT(*) FROM panel_sessions s WHERE s.user_id = u.id AND s.expires_at > UTC_TIMESTAMP(3)) AS sessions
+      FROM panel_users u ORDER BY u.id`);
+    return {
+      panelUrl: `${ctx.cfg.PUBLIC_URL}/panel/`,
+      items: rows.map((x) => ({
+        id: n(x.id), login: x.login as string, name: x.name as string, perms: parsePerms(x.perms), disabled: !!x.disabled,
+        locked: !!x.locked_until && new Date(x.locked_until as string).getTime() > Date.now(),
+        lastLoginAt: x.last_login_at ?? null, lastLoginIp: x.last_login_ip ?? null, sessions: n(x.sessions), createdAt: x.created_at,
+      })),
+    };
+  });
+  r.post('/panel-users', async (req, reply) => {
+    const b = z.object({ login: loginSchema, name: nameSchema, password: passwordSchema, perms: permsSchema.partial().default({}) }).safeParse(req.body);
+    if (!b.success) return bad(reply, 'invalid');
+    if (await one(ctx.db, 'SELECT id FROM panel_users WHERE login = ?', [b.data.login])) return bad(reply, 'login_taken', 409);
+    const hash = await bcrypt.hash(b.data.password, BCRYPT_COST);
+    const res = await run(ctx.db, 'INSERT INTO panel_users (login, name, password_hash, perms, created_at, updated_at) VALUES (?, ?, ?, ?, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3))',
+      [b.data.login, b.data.name, hash, JSON.stringify({ ...NO_PERMS, ...b.data.perms })]);
+    await audit(ctx, req.smyActor ?? null, 'panel_user.create', b.data.login);
+    return { id: res.insertId };
+  });
+  r.put('/panel-users/:id', async (req, reply) => {
+    const id = Number((req.params as { id: string }).id);
+    const b = z.object({ name: nameSchema.optional(), password: passwordSchema.optional(), perms: permsSchema.partial().optional(), disabled: z.boolean().optional() }).safeParse(req.body);
+    if (!b.success) return bad(reply, 'invalid');
+    const u = await one<{ login: string; perms: unknown }>(ctx.db, 'SELECT login, perms FROM panel_users WHERE id = ?', [id]);
+    if (!u) return bad(reply, 'not_found', 404);
+    const sets: string[] = [];
+    const params: unknown[] = [];
+    if (b.data.name !== undefined) { sets.push('name = ?'); params.push(b.data.name); }
+    if (b.data.perms) { sets.push('perms = ?'); params.push(JSON.stringify({ ...parsePerms(u.perms), ...b.data.perms })); }
+    if (b.data.disabled !== undefined) { sets.push('disabled = ?'); params.push(b.data.disabled ? 1 : 0); }
+    if (b.data.password) { sets.push('password_hash = ?', 'failed_count = 0', 'locked_until = NULL'); params.push(await bcrypt.hash(b.data.password, BCRYPT_COST)); }
+    if (!sets.length) return { ok: true };
+    await run(ctx.db, `UPDATE panel_users SET ${sets.join(', ')}, updated_at = UTC_TIMESTAMP(3) WHERE id = ?`, [...params, id]);
+    // Parol almashsa yoki hisob o'chirilsa — barcha kirishlar bekor
+    if (b.data.password || b.data.disabled) await run(ctx.db, 'DELETE FROM panel_sessions WHERE user_id = ?', [id]);
+    await audit(ctx, req.smyActor ?? null, 'panel_user.update', u.login, { fields: Object.keys(b.data).filter((k) => k !== 'password'), password: !!b.data.password });
+    return { ok: true };
+  });
+  r.post('/panel-users/:id/logout', async (req) => {
+    const id = Number((req.params as { id: string }).id);
+    await run(ctx.db, 'DELETE FROM panel_sessions WHERE user_id = ?', [id]);
+    await run(ctx.db, 'UPDATE panel_users SET failed_count = 0, locked_until = NULL WHERE id = ?', [id]);
+    await audit(ctx, req.smyActor ?? null, 'panel_user.logout', String(id));
+    return { ok: true };
+  });
+  r.delete('/panel-users/:id', async (req, reply) => {
+    const id = Number((req.params as { id: string }).id);
+    const u = await one<{ login: string }>(ctx.db, 'SELECT login FROM panel_users WHERE id = ?', [id]);
+    if (!u) return bad(reply, 'not_found', 404);
+    await run(ctx.db, 'DELETE FROM panel_users WHERE id = ?', [id]);
+    await audit(ctx, req.smyActor ?? null, 'panel_user.delete', u.login);
+    return { ok: true };
+  });
 }
 
 export type { FastifyRequest };

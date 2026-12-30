@@ -45,3 +45,7 @@ SMY → bosh sahifa → **Konkurs** → Sozlamalar → Ulanish: manzil `https://
 2. Yopiq Telegram kanal yarating (rasmlar saqlanadi), botni kanalga **admin** qiling.
    Kanal ID (`-100...`) ni Sozlamalar → Saqlash kanali ga yozib **Sinash** ni bosing.
 3. Sanalar, matnlar, banner — shu yerda.
+
+## 8. Zavod egasi paneli
+SMY → Konkurs → **Zavod hisobi** → Hisob qo'shish: login va parolni belgilang, ruxsatlarni tanlang.
+Ekranda chiqqan manzil (`https://konkurs.barff.uz/panel/`), login va parolni egasiga bering.

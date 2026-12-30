@@ -64,7 +64,7 @@ const lastText = () => [...tgCalls].reverse().find((c) => c.method === 'sendMess
 beforeAll(async () => {
   const base = await startMockTelegram();
   db = createDb(URL_DB);
-  for (const t of ['draws', 'broadcasts', 'settings', 'admin_logs', 'capture_tokens', 'photo_rejections', 'photos', 'participants', 'counters', 'users', 'schema_migrations']) await db.query(`DROP TABLE IF EXISTS ${t}`);
+  for (const t of ['panel_sessions', 'panel_users', 'draws', 'broadcasts', 'settings', 'admin_logs', 'capture_tokens', 'photo_rejections', 'photos', 'participants', 'counters', 'users', 'schema_migrations']) await db.query(`DROP TABLE IF EXISTS ${t}`);
   await migrate(db, join(__dirname, '../migrations'));
   const cfg = loadConfig({ DATABASE_URL: URL_DB, APP_SECRET: 's'.repeat(40), PUBLIC_URL: 'https://konkurs.example.uz', SMY_KEY: KEY, TG_API_BASE: base, WORKER: 'off', TMP_DIR: mkdtempSync(join(tmpdir(), 'kk-')), NODE_ENV: 'test' });
   ctx = makeCtx(cfg, db, Fastify().log, join(__dirname, '../assets'));
@@ -183,5 +183,99 @@ describe("to'liq oqim: bot → kamera → raqam", () => {
     expect(logs.items.some((l: { actor: string }) => l.actor === 'Sinov Admin')).toBe(true);
     const pause = await smy('PUT', '/settings', { paused: true });
     expect(pause.statusCode).toBe(200);
+  });
+});
+
+describe('statik sahifalar', () => {
+  it('Mini App va panel fayllari beriladi', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kw-'));
+    const { mkdirSync, writeFileSync } = await import('node:fs');
+    mkdirSync(join(dir, 'assets'));
+    writeFileSync(join(dir, 'index.html'), '<html>app</html>');
+    writeFileSync(join(dir, 'panel.html'), '<html>panel</html>');
+    writeFileSync(join(dir, 'assets', 'a.css'), 'body{}');
+    const a2 = await buildApp({ ...ctx, cfg: { ...ctx.cfg, WEB_DIR: dir } });
+    const css = await a2.inject({ method: 'GET', url: '/app/assets/a.css' });
+    expect(css.statusCode).toBe(200);
+    expect(css.headers['content-type']).toContain('text/css');
+    expect(css.headers['cache-control']).toContain('immutable');
+    expect((await a2.inject({ method: 'GET', url: '/app/' })).body).toContain('app');
+    const pn = await a2.inject({ method: 'GET', url: '/panel/' });
+    expect(pn.body).toContain('panel');
+    expect(pn.headers['x-frame-options']).toBe('DENY');
+    await a2.close();
+  });
+});
+
+describe('zavod paneli (alohida hisob)', () => {
+  let cookie = '';
+  const panel = (method: string, url: string, body?: unknown, extra: Record<string, string> = {}) => app.inject({
+    method: method as 'GET', url: `/panel/api${url}`, payload: body === undefined ? undefined : JSON.stringify(body),
+    headers: { ...(body === undefined ? {} : { 'content-type': 'application/json' }), 'x-panel': '1', ...(cookie ? { cookie } : {}), ...extra },
+  });
+  let uid = 0;
+
+  it('SMY hisob yaratadi; login band bo‘lsa 409', async () => {
+    const r = await smy('POST', '/panel-users', { login: 'Zavod', name: 'Zavod egasi', password: 'Parol-12345', perms: { moderate: true } });
+    expect(r.statusCode).toBe(200);
+    uid = r.json().id;
+    expect((await smy('POST', '/panel-users', { login: 'zavod', name: 'Boshqa', password: 'Parol-12345' })).statusCode).toBe(409);
+    const list = (await smy('GET', '/panel-users')).json();
+    expect(list.panelUrl).toBe('https://konkurs.example.uz/panel/');
+    expect(list.items[0]).toMatchObject({ login: 'zavod', perms: { moderate: true, export: false }, disabled: false });
+    expect(JSON.stringify(list)).not.toContain('password');
+  });
+
+  it('kirishsiz — 401; noto‘g‘ri parol — 401; CSRF sarlavhasiz — 403', async () => {
+    expect((await panel('GET', '/status')).statusCode).toBe(401);
+    expect((await panel('POST', '/login', { login: 'zavod', password: 'xato-parol' })).statusCode).toBe(401);
+    expect((await panel('POST', '/login', { login: 'yoq', password: 'xato-parol' })).statusCode).toBe(401);
+    expect((await panel('POST', '/login', { login: 'zavod', password: 'Parol-12345' }, { 'x-panel': '' })).statusCode).toBe(403);
+  });
+
+  it('kirish → ko‘rish va tasdiqlash; ruxsatsiz amallar 403; SMY bo‘limlari yo‘q', async () => {
+    const r = await panel('POST', '/login', { login: 'ZAVOD', password: 'Parol-12345' });
+    expect(r.statusCode).toBe(200);
+    const sc = String(r.headers['set-cookie']);
+    expect(sc).toContain('HttpOnly');
+    expect(sc).toContain('SameSite=Strict');
+    cookie = sc.split(';')[0]!;
+    expect((await panel('GET', '/me')).json()).toMatchObject({ name: 'Zavod egasi', perms: { moderate: true } });
+    expect((await panel('GET', '/status')).json().counts.active).toBeGreaterThanOrEqual(0);
+    const list = (await panel('GET', '/participants')).json();
+    expect(list.total).toBeGreaterThan(0);
+    const id = list.items[0].id;
+    expect((await panel('POST', `/participants/${id}/status`, { status: 'suspicious' })).statusCode).toBe(200);
+    expect((await panel('POST', `/participants/${id}/status`, { status: 'active' })).statusCode).toBe(200);
+    expect((await panel('GET', '/export.csv')).statusCode).toBe(403);
+    expect((await panel('POST', '/draws', { title: 'X', count: 1 })).statusCode).toBe(403);
+    expect((await panel('GET', '/broadcasts')).statusCode).toBe(403);
+    for (const u of ['/settings', '/logs', '/panel-users', '/bot/webhook']) expect((await panel('GET', u)).statusCode).toBe(404);
+    const logs = (await smy('GET', '/logs')).json().items as { actor: string; action: string }[];
+    expect(logs.some((l) => l.actor === 'Zavod: Zavod egasi' && l.action === 'participant.status')).toBe(true);
+  });
+
+  it('SMY ruxsat bersa — Excel ochiladi', async () => {
+    await smy('PUT', `/panel-users/${uid}`, { perms: { export: true } });
+    expect((await panel('GET', '/export.csv')).statusCode).toBe(200);
+  });
+
+  it('SMY o‘chirsa yoki parolni almashtirsa — chiqarib yuboriladi', async () => {
+    await smy('PUT', `/panel-users/${uid}`, { disabled: true });
+    expect((await panel('GET', '/me')).statusCode).toBe(401);
+    expect((await panel('POST', '/login', { login: 'zavod', password: 'Parol-12345' })).statusCode).toBe(403);
+    await smy('PUT', `/panel-users/${uid}`, { disabled: false, password: 'Yangi-parol-777' });
+    cookie = '';
+    expect((await panel('POST', '/login', { login: 'zavod', password: 'Parol-12345' })).statusCode).toBe(401);
+    expect((await panel('POST', '/login', { login: 'zavod', password: 'Yangi-parol-777' })).statusCode).toBe(200);
+  });
+
+  it('5 marta xato paroldan keyin qulflanadi', async () => {
+    for (let i = 0; i < 5; i++) await panel('POST', '/login', { login: 'zavod', password: 'notogri-parol' });
+    const r = await panel('POST', '/login', { login: 'zavod', password: 'Yangi-parol-777' });
+    expect(r.statusCode).toBe(423);
+    await smy('POST', `/panel-users/${uid}/logout`);
+    expect((await panel('POST', '/login', { login: 'zavod', password: 'Yangi-parol-777' })).statusCode).toBe(200);
+    expect((await smy('DELETE', `/panel-users/${uid}`)).statusCode).toBe(200);
   });
 });

@@ -16,12 +16,20 @@ Telegram bot + Mini App (jonli kamera) + server. Boshqaruv **SMY Control** ilova
 Umumiy ko'rsatkichlar, to'xtatish/davom ettirish · ishtirokchilar (qidiruv, rasm, tasdiqlash/shubhali/bekor, Excel) ·
 g'oliblarni tasodifiy aniqlash · botda e'lon yuborish · bot tokeni, saqlash kanali, sanalar, matnlar · jurnal.
 
+## Zavod egasi paneli
+
+`https://<konkurs manzili>/panel/` — zavod egasi o'z login-paroli bilan kiradi (SMY Control'ga kira olmaydi).
+Hisobni SMY → Konkurs → **Zavod hisobi** bo'limida yaratasiz va ruxsatlarni belgilaysiz:
+kuzatish (doim), ishtirokchilarni tasdiqlash, Excel, g'olib aniqlash, e'lon.
+Xavfsizlik: parol bcrypt bilan saqlanadi, 5 marta xato → 15 daqiqa qulf, HttpOnly cookie sessiya (30 kun),
+hisob o'chirilsa yoki parol almashsa — darhol chiqariladi. Har bir amal jurnalga "Zavod: ism" deb yoziladi.
+
 ## Tuzilma
 
 | Papka | Nima |
 |---|---|
 | `server/` | Fastify + MySQL. Bot webhook, Mini App API, rasm belgisi, ekran tekshiruvi, navbat, SMY API (`/smy/v1`) |
-| `web/` | Mini App (React, kamera) — `/app/` manzilida server o'zi beradi |
+| `web/` | Mini App (React, kamera) — `/app/`; zavod paneli — `/panel/` (server o'zi beradi) |
 | `scripts/server-pull.sh` | cPanel'da avtomatik yangilanish |
 | `docs/DEPLOY.md` | Serverga o'rnatish yo'riqnomasi |
 
