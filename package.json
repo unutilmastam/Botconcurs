@@ -1,0 +1,14 @@
+{
+  "name": "barff-konkurs",
+  "private": true,
+  "version": "1.0.0",
+  "description": "BARFF Grand Giveaway: Telegram bot + Mini App jonli kamera + admin panel",
+  "workspaces": ["server", "web"],
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "build": "npm run build -w web && npm run build -w server",
+    "typecheck": "npm run typecheck -w server && npm run typecheck -w web",
+    "test": "npm run test -w server",
+    "lint": "npm run typecheck"
+  }
+}

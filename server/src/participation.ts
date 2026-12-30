@@ -1,0 +1,107 @@
+import { mkdir, unlink, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { Ctx } from './context.js';
+import { one, run, tx } from './db.js';
+import { analyze, ImageError } from './image/process.js';
+import { sha256, token } from './lib/crypto.js';
+import { participantCode } from './lib/phone.js';
+import { contestOpen } from './settings.js';
+import type { UserRow } from './users.js';
+import { participantOf } from './users.js';
+
+export type AppState =
+  | { status: 'not_registered' | 'closed' | 'paused' | 'banned'; title: string; message?: string }
+  | { status: 'ready'; title: string; name: string }
+  | { status: 'participant'; title: string; name: string; code: string; createdAt: string; cancelled: boolean };
+
+export async function appState(ctx: Ctx, user: UserRow | null): Promise<AppState> {
+  const s = await ctx.settings.get();
+  const title = s.contestTitle;
+  if (!user || !user.registered_at || !user.phone) return { status: 'not_registered', title };
+  if (user.banned) return { status: 'banned', title };
+  const p = await participantOf(ctx.db, user.id);
+  if (p) return { status: 'participant', title, name: user.full_name ?? '', code: p.code, createdAt: new Date(p.created_at).toISOString(), cancelled: p.status === 'cancelled' };
+  const open = contestOpen(s);
+  if (open === 'paused') return { status: 'paused', title, message: s.pausedText };
+  if (open !== 'open') return { status: 'closed', title, message: s.closedText };
+  return { status: 'ready', title, name: user.full_name ?? '' };
+}
+
+/** Kamera ochilganda — bir martalik, 5 daqiqalik ruxsat. Galereyadan "to'g'ridan-to'g'ri" yuklashni qiyinlashtiradi. */
+export async function issueCaptureToken(ctx: Ctx, user: UserRow): Promise<string | null> {
+  const recent = await one<{ n: number }>(ctx.db, 'SELECT COUNT(*) AS n FROM capture_tokens WHERE user_id = ? AND created_at > UTC_TIMESTAMP(3) - INTERVAL 1 HOUR', [user.id]);
+  if ((recent?.n ?? 0) >= 30) return null;
+  const t = token(24);
+  await run(ctx.db, 'INSERT INTO capture_tokens (token_hash, user_id, expires_at, created_at) VALUES (?, ?, UTC_TIMESTAMP(3) + INTERVAL 5 MINUTE, UTC_TIMESTAMP(3))', [sha256(t), user.id]);
+  return t;
+}
+
+export type SubmitResult =
+  | { ok: true; code: string; createdAt: string; suspicious: boolean }
+  | { ok: false; error: 'not_registered' | 'closed' | 'paused' | 'banned' | 'token' | 'already' | 'screen' | 'duplicate' | 'too_many' | ImageError['code']; code?: string };
+
+export async function submitPhoto(ctx: Ctx, user: UserRow, captureToken: string, body: Buffer): Promise<SubmitResult> {
+  const st = await appState(ctx, user);
+  if (st.status === 'participant') return { ok: false, error: 'already', code: st.code };
+  if (st.status !== 'ready') return { ok: false, error: st.status };
+  const rej = await one<{ n: number }>(ctx.db, 'SELECT COUNT(*) AS n FROM photo_rejections WHERE user_id = ? AND created_at > UTC_TIMESTAMP(3) - INTERVAL 1 HOUR', [user.id]);
+  if ((rej?.n ?? 0) >= 15) return { ok: false, error: 'too_many' };
+
+  // bir martalik kamera ruxsati
+  const used = await run(ctx.db, 'UPDATE capture_tokens SET used_at = UTC_TIMESTAMP(3) WHERE token_hash = ? AND user_id = ? AND used_at IS NULL AND expires_at > UTC_TIMESTAMP(3)',
+    [sha256(captureToken || '-'), user.id]);
+  if (used.affectedRows !== 1) return { ok: false, error: 'token' };
+
+  let analyzed;
+  try { analyzed = await analyze(body); } catch (e) {
+    if (e instanceof ImageError) {
+      await run(ctx.db, 'INSERT INTO photo_rejections (user_id, reason, created_at) VALUES (?, ?, UTC_TIMESTAMP(3))', [user.id, e.code]);
+      return { ok: false, error: e.code };
+    }
+    throw e;
+  }
+  const s = await ctx.settings.get();
+  const score = analyzed.score;
+  if (s.screenMode === 'reject' && score >= s.screenRejectAt) {
+    await run(ctx.db, 'INSERT INTO photo_rejections (user_id, reason, score, created_at) VALUES (?, ?, ?, UTC_TIMESTAMP(3))', [user.id, 'screen', score]);
+    return { ok: false, error: 'screen' };
+  }
+  const suspicious = s.screenMode !== 'off' && score >= s.screenFlagAt;
+  const digest = sha256(body);
+  if (await one(ctx.db, 'SELECT id FROM photos WHERE sha256 = ?', [digest])) return { ok: false, error: 'duplicate' };
+
+  // asl rasm (kichraytirilgan) — vaqtincha; belgi va Telegramga saqlash navbatda
+  const dir = ctx.cfg.TMP_DIR;
+  await mkdir(dir, { recursive: true });
+  const file = join(dir, `${token(12)}.jpg`);
+  const jpeg = await analyzed.img.getBuffer('image/jpeg', { quality: 90 });
+  await writeFile(file, jpeg, { mode: 0o600 });
+  const { width, height } = analyzed.img.bitmap;
+
+  try {
+    const out = await tx(ctx.db, async (c) => {
+      const exists = await one<{ code: string }>(c, 'SELECT code FROM participants WHERE user_id = ? FOR UPDATE', [user.id]);
+      if (exists) return { already: exists.code } as const;
+      const cnt = await one<{ value: number }>(c, "SELECT value FROM counters WHERE name = 'participant' FOR UPDATE");
+      const seq = Number(cnt?.value ?? 0) + 1;
+      await run(c, "UPDATE counters SET value = ? WHERE name = 'participant'", [seq]);
+      const code = participantCode(seq);
+      const now = new Date();
+      const pr = await run(c,
+        'INSERT INTO participants (user_id, seq, code, status, screen_score, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        [user.id, seq, code, suspicious ? 'suspicious' : 'active', score, now, now]);
+      await run(c,
+        `INSERT INTO photos (participant_id, status, tmp_path, width, height, bytes, sha256, screen_score, next_try_at, created_at)
+         VALUES (?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [pr.insertId, file, width, height, jpeg.length, digest, score, now, now]);
+      return { code, createdAt: now.toISOString() } as const;
+    });
+    if ('already' in out) { await unlink(file).catch(() => undefined); return { ok: false, error: 'already', code: out.already }; }
+    ctx.kick();
+    return { ok: true, code: out.code, createdAt: out.createdAt, suspicious };
+  } catch (e) {
+    await unlink(file).catch(() => undefined);
+    if ((e as { code?: string }).code === 'ER_DUP_ENTRY') return { ok: false, error: 'duplicate' };
+    throw e;
+  }
+}

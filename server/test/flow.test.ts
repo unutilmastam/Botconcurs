@@ -1,0 +1,187 @@
+import Fastify, { type FastifyInstance } from 'fastify';
+import { Jimp } from 'jimp';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { buildApp } from '../src/app.js';
+import { loadConfig } from '../src/config.js';
+import { makeCtx, type Ctx } from '../src/context.js';
+import { createDb, type Db } from '../src/db.js';
+import { migrate } from '../src/migrate.js';
+import { smySignature, SMY_PREFIX } from '../src/routes/smy.js';
+import { signInitData } from '../src/telegram/initdata.js';
+import { processPhotos } from '../src/worker.js';
+import { asPhoto, asScreenShot } from './simulate.js';
+
+const URL_DB = process.env.TEST_DATABASE_URL ?? 'mysql://konkurs:konkurs@127.0.0.1:3306/konkurs_test';
+const TOKEN = '123456789:TEST_soxta_token_sinov_uchun_000000';
+const KEY = 'k'.repeat(40);
+
+type Call = { method: string; body: Record<string, unknown> };
+let tgCalls: Call[] = [];
+let tg: FastifyInstance;
+let app: FastifyInstance;
+let db: Db;
+let ctx: Ctx;
+let msgId = 100;
+
+async function startMockTelegram(): Promise<string> {
+  tg = Fastify();
+  tg.addContentTypeParser('multipart/form-data', { parseAs: 'buffer', bodyLimit: 20e6 }, (_r, b, d) => d(null, { multipart: (b as Buffer).length }));
+  tg.post('/bot:token/:method', async (req) => {
+    const { method } = req.params as { method: string };
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    tgCalls.push({ method, body });
+    if (method === 'getMe') return { ok: true, result: { id: 1, is_bot: true, username: 'barff_konkurs_bot' } };
+    if (method === 'sendPhoto') return { ok: true, result: { message_id: ++msgId, chat: { id: -100123, type: 'channel' }, photo: [{ file_id: 'small', file_unique_id: 's', width: 90, height: 90 }, { file_id: `FILE${msgId}`, file_unique_id: 'b', width: 1280, height: 1280 }] } };
+    if (method === 'getChat') return { ok: true, result: { id: -100123, title: 'Saqlash', type: 'channel' } };
+    if (method === 'getFile') return { ok: true, result: { file_path: 'photos/x.jpg' } };
+    return { ok: true, result: { message_id: ++msgId, chat: { id: 1, type: 'private' } } };
+  });
+  tg.get('/file/bot:token/*', async (_req, reply) => reply.type('image/jpeg').send(Buffer.from([0xff, 0xd8, 0xff, 0xd9])));
+  return tg.listen({ port: 0, host: '127.0.0.1' }).then((a) => a);
+}
+
+function smy(method: string, url: string, body?: unknown) {
+  const raw = body === undefined ? '' : JSON.stringify(body);
+  const time = String(Date.now());
+  const actor = encodeURIComponent('Sinov Admin');
+  return app.inject({
+    method: method as 'GET', url: `${SMY_PREFIX}${url}`, payload: raw || undefined,
+    headers: { 'x-smy-time': time, 'x-smy-actor': actor, 'x-smy-signature': smySignature(KEY, time, method, `${SMY_PREFIX}${url}`, actor, raw), ...(raw ? { 'content-type': 'application/json' } : {}) },
+  });
+}
+
+let upd = 1;
+const tgUser = { id: 5550001, first_name: 'Aziz', username: 'aziz' };
+function bot(message: Record<string, unknown>, secret: string) {
+  return app.inject({ method: 'POST', url: '/tg/webhook', headers: { 'x-telegram-bot-api-secret-token': secret, 'content-type': 'application/json' },
+    payload: JSON.stringify({ update_id: upd++, message: { message_id: upd, chat: { id: tgUser.id, type: 'private' }, from: tgUser, date: 1, ...message } }) });
+}
+const lastText = () => [...tgCalls].reverse().find((c) => c.method === 'sendMessage')?.body.text as string;
+
+beforeAll(async () => {
+  const base = await startMockTelegram();
+  db = createDb(URL_DB);
+  for (const t of ['draws', 'broadcasts', 'settings', 'admin_logs', 'capture_tokens', 'photo_rejections', 'photos', 'participants', 'counters', 'users', 'schema_migrations']) await db.query(`DROP TABLE IF EXISTS ${t}`);
+  await migrate(db, join(__dirname, '../migrations'));
+  const cfg = loadConfig({ DATABASE_URL: URL_DB, APP_SECRET: 's'.repeat(40), PUBLIC_URL: 'https://konkurs.example.uz', SMY_KEY: KEY, TG_API_BASE: base, WORKER: 'off', TMP_DIR: mkdtempSync(join(tmpdir(), 'kk-')), NODE_ENV: 'test' });
+  ctx = makeCtx(cfg, db, Fastify().log, join(__dirname, '../assets'));
+  app = await buildApp(ctx);
+}, 30_000);
+afterAll(async () => { await app?.close(); await tg?.close(); await db?.end(); });
+
+describe('SMY boshqaruv API', () => {
+  it('imzosiz yoki noto‘g‘ri imzo — 401', async () => {
+    expect((await app.inject({ method: 'GET', url: `${SMY_PREFIX}/status` })).statusCode).toBe(401);
+    const time = String(Date.now());
+    const r = await app.inject({ method: 'GET', url: `${SMY_PREFIX}/status`, headers: { 'x-smy-time': time, 'x-smy-signature': smySignature('x'.repeat(40), time, 'GET', `${SMY_PREFIX}/status`, '', '') } });
+    expect(r.statusCode).toBe(401);
+  });
+  it('takroriy so‘rov rad etiladi', async () => {
+    const time = String(Date.now());
+    const h = { 'x-smy-time': time, 'x-smy-signature': smySignature(KEY, time, 'GET', `${SMY_PREFIX}/status`, '', '') };
+    expect((await app.inject({ method: 'GET', url: `${SMY_PREFIX}/status`, headers: h })).statusCode).toBe(200);
+    expect((await app.inject({ method: 'GET', url: `${SMY_PREFIX}/status`, headers: h })).statusCode).toBe(401);
+  });
+  it('bot ulash va sozlamalar', async () => {
+    const bad = await smy('POST', '/bot', { token: 'abc' });
+    expect(bad.statusCode).toBe(400);
+    const r = await smy('POST', '/bot', { token: TOKEN });
+    expect(r.json()).toMatchObject({ ok: true, username: 'barff_konkurs_bot' });
+    const wh = tgCalls.find((c) => c.method === 'setWebhook')!;
+    expect(wh.body.url).toBe('https://konkurs.example.uz/tg/webhook');
+    expect(String(wh.body.secret_token).length).toBeGreaterThan(20);
+    const s = await smy('PUT', '/settings', { storageChannels: ['-100123'], contestTitle: 'BARFF Grand Giveaway' });
+    expect(s.statusCode).toBe(200);
+    const g = await smy('GET', '/settings');
+    expect(JSON.stringify(g.json())).not.toContain(TOKEN);
+  });
+});
+
+describe("to'liq oqim: bot → kamera → raqam", () => {
+  let secret = '';
+  let initData = '';
+  it('webhook maxfiy sarlavhasiz — 401', async () => {
+    secret = (await ctx.settings.secrets()).webhookSecret;
+    const r = await app.inject({ method: 'POST', url: '/tg/webhook', payload: { update_id: 1 } });
+    expect(r.statusCode).toBe(401);
+  });
+  it("ro'yxatdan o'tish: ism → telefon (faqat o'z kontakti)", async () => {
+    await bot({ text: '/start' }, secret);
+    expect(lastText()).toContain('Aziz');
+    await bot({ text: 'Konkursda qatnashish' }, secret);
+    expect(lastText()).toContain('Ism va familiyangizni');
+    await bot({ text: 'a' }, secret);
+    expect(lastText()).toContain("to'g'ri yozing");
+    await bot({ text: 'Aziz Karimov' }, secret);
+    expect(lastText()).toContain('Telefon');
+    await bot({ text: '+998901234567' }, secret);
+    expect(lastText()).toContain("qo'lda yozmang");
+    await bot({ contact: { phone_number: '998907777777', user_id: 999 } }, secret);
+    expect(lastText()).toContain("o'zingizning");
+    await bot({ contact: { phone_number: '998901234567', user_id: tgUser.id } }, secret);
+    const cam = [...tgCalls].reverse().find((c) => c.method === 'sendMessage')!;
+    expect(JSON.stringify(cam.body.reply_markup)).toContain('https://konkurs.example.uz/app/');
+    // hali raqam berilmagan
+    expect(JSON.stringify(tgCalls)).not.toContain('BARFF-0');
+  });
+  it('mini app: initData imzosi tekshiriladi', async () => {
+    expect((await app.inject({ method: 'GET', url: '/api/app/me', headers: { 'x-init-data': 'user=1&hash=00' } })).statusCode).toBe(401);
+    initData = signInitData(tgUser, TOKEN);
+    const r = await app.inject({ method: 'GET', url: '/api/app/me', headers: { 'x-init-data': initData } });
+    expect(r.json()).toMatchObject({ status: 'ready', name: 'Aziz Karimov' });
+  });
+  it('kamera ruxsatisiz rasm qabul qilinmaydi', async () => {
+    const r = await app.inject({ method: 'POST', url: '/api/app/photo', headers: { 'x-init-data': initData, 'content-type': 'image/jpeg' }, payload: Buffer.from([0xff, 0xd8, 0xff, 1, 2]) });
+    expect(r.statusCode).toBe(403);
+  });
+  it('ekrandan olingan rasm rad etiladi', async () => {
+    const src = await Jimp.read(join(__dirname, '../../../barff-diler/assets/products/olcha/olcha-350-front.png')).catch(() => null);
+    if (!src) return;
+    const tok = (await app.inject({ method: 'POST', url: '/api/app/capture-token', headers: { 'x-init-data': initData } })).json().token as string;
+    const r = await app.inject({ method: 'POST', url: '/api/app/photo', headers: { 'x-init-data': initData, 'x-capture-token': tok, 'content-type': 'image/jpeg' }, payload: await asScreenShot(src, 4, 2.5) });
+    expect(r.json().error).toBe('screen');
+  }, 30_000);
+  it('jonli rasm → raqam BARFF-000001, navbat → kanal → ishtirokchiga xabar', async () => {
+    const tok = (await app.inject({ method: 'POST', url: '/api/app/capture-token', headers: { 'x-init-data': initData } })).json().token as string;
+    const photo = readFileSync(join(__dirname, 'fixtures', 'live.jpg'));
+    const r = await app.inject({ method: 'POST', url: '/api/app/photo', headers: { 'x-init-data': initData, 'x-capture-token': tok, 'content-type': 'image/jpeg' }, payload: photo });
+    expect(r.statusCode).toBe(200);
+    expect(r.json().code).toBe('BARFF-000001');
+    // token bir martalik
+    const again = await app.inject({ method: 'POST', url: '/api/app/photo', headers: { 'x-init-data': initData, 'x-capture-token': tok, 'content-type': 'image/jpeg' }, payload: photo });
+    expect(again.statusCode).toBe(409);
+    tgCalls = [];
+    expect(await processPhotos(ctx)).toBe(1);
+    const sends = tgCalls.filter((c) => c.method === 'sendPhoto');
+    expect(sends).toHaveLength(2); // kanal (multipart) + ishtirokchi (file_id)
+    expect(sends[1]!.body.chat_id).toBe(tgUser.id);
+    expect(String(sends[1]!.body.caption)).toContain('BARFF-000001');
+    const ph = (await db.query('SELECT status, tmp_path, telegram_file_id FROM photos'))[0] as { status: string; tmp_path: string | null; telegram_file_id: string }[];
+    expect(ph[0]).toMatchObject({ status: 'stored', tmp_path: null });
+  }, 30_000);
+  it('ikkinchi marta qatnasha olmaydi', async () => {
+    await bot({ text: 'Konkursda qatnashish' }, secret);
+    expect(lastText()).toContain('BARFF-000001');
+    const r = await app.inject({ method: 'POST', url: '/api/app/capture-token', headers: { 'x-init-data': initData } });
+    expect(r.statusCode).toBe(409);
+  });
+  it('SMY: ro‘yxat, holat, g‘olib, CSV', async () => {
+    const st = (await smy('GET', '/status')).json();
+    expect(st.counts.active + st.counts.suspicious).toBe(1);
+    const list = (await smy('GET', '/participants?q=Aziz')).json();
+    expect(list.items[0]).toMatchObject({ code: 'BARFF-000001', name: 'Aziz Karimov', phone: '+998 90 123 45 67' });
+    const d = await smy('POST', '/draws', { title: 'Bosh sovrin', count: 1, includeSuspicious: true });
+    expect(d.json().winners[0].code).toBe('BARFF-000001');
+    const d2 = await smy('POST', '/draws', { title: 'Yana', count: 1, includeSuspicious: true });
+    expect(d2.statusCode).toBe(409);
+    const csv = await smy('GET', '/export.csv');
+    expect(csv.body).toContain('BARFF-000001;');
+    const logs = (await smy('GET', '/logs')).json();
+    expect(logs.items.some((l: { actor: string }) => l.actor === 'Sinov Admin')).toBe(true);
+    const pause = await smy('PUT', '/settings', { paused: true });
+    expect(pause.statusCode).toBe(200);
+  });
+});
