@@ -81,13 +81,17 @@ export async function submitPhoto(ctx: Ctx, user: UserRow, captureToken: string,
     ai = await checkProduct({ base: ctx.cfg.GEMINI_API_BASE, key: aiKey, model: s.aiModel, hint: s.aiHint, assetsDir: ctx.assetsDir,
       jpeg: await small.getBuffer('image/jpeg', { quality: 82 }) });
     const d = decide(s.aiMode, s.aiMinConfidence, ai);
+    if (d === 'reject_screen') {
+      await run(ctx.db, 'INSERT INTO photo_rejections (user_id, reason, score, created_at) VALUES (?, ?, ?, UTC_TIMESTAMP(3))', [user.id, 'screen', null]);
+      return { ok: false, error: 'screen' };
+    }
     if (d === 'reject') {
       await run(ctx.db, 'INSERT INTO photo_rejections (user_id, reason, score, created_at) VALUES (?, ?, ?, UTC_TIMESTAMP(3))', [user.id, 'not_barff', ai ? ai.confidence * 100 : null]);
       return { ok: false, error: 'not_barff', message: s.notBarffText };
     }
     if (d === 'flag') suspicious = true;
   }
-  const aiCols = ai ? [ai.verdict, ai.confidence, ai.reason || null] : aiKey && s.aiMode !== 'off' ? ['error', null, 'AI tekshira olmadi'] : [null, null, null];
+  const aiCols = ai ? [ai.screen ? 'screen' : ai.verdict, ai.confidence, (ai.poor ? `Sifatsiz rasm. ${ai.reason}` : ai.reason).slice(0, 200) || null] : aiKey && s.aiMode !== 'off' ? ['error', null, 'AI tekshira olmadi'] : [null, null, null];
 
   // asl rasm (kichraytirilgan) — vaqtincha; belgi va Telegramga saqlash navbatda
   const dir = ctx.cfg.TMP_DIR;

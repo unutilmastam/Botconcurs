@@ -26,7 +26,7 @@ let db: Db;
 let ctx: Ctx;
 let msgId = 100;
 /** soxta Gemini javobi */
-let gemini: { verdict: string; confidence: number; reason: string } | 'down' = { verdict: 'barff', confidence: 0.95, reason: 'BARFF shishasi' };
+let gemini: { verdict: string; confidence: number; reason: string; screen?: boolean; quality?: string } | 'down' = { verdict: 'barff', confidence: 0.95, reason: 'BARFF shishasi' };
 let geminiCalls = 0;
 
 async function startMockTelegram(): Promise<string> {
@@ -230,6 +230,19 @@ describe('AI tekshiruv va ishtirokchini o‘chirish', () => {
     expect(bad.statusCode).toBe(422);
     expect(bad.json()).toMatchObject({ error: 'not_barff' });
     expect(bad.json().message).toContain('BARFF');
+    // telefon ekranidan qayta olingan → BARFF ko'rinsa ham rad (ekran)
+    gemini = { verdict: 'barff', confidence: 0.95, reason: 'Ekrandagi BARFF surati', screen: true, quality: 'poor' };
+    const scr = await shoot();
+    expect(scr.statusCode).toBe(422);
+    expect(scr.json()).toMatchObject({ error: 'screen' });
+    // sifatsiz, lekin jonli → shubhali
+    gemini = { verdict: 'barff', confidence: 0.9, reason: 'xira', screen: false, quality: 'poor' };
+    const poor = await shoot();
+    expect(poor.statusCode).toBe(200);
+    const pp = (await smy('GET', '/participants')).json().items.find((x: { code: string }) => x.code === poor.json().code);
+    expect(pp).toMatchObject({ status: 'suspicious' });
+    expect(pp.ai.reason).toContain('Sifatsiz');
+    await smy('DELETE', `/participants/${pp.id}`);
     // ishonch past → qabul, lekin shubhali
     gemini = { verdict: 'barff', confidence: 0.4, reason: 'aniq emas' };
     const unsure = await shoot();
