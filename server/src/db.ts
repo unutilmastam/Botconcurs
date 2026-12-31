@@ -16,7 +16,8 @@ export function localSocket(url: string, exists: (p: string) => boolean = exists
   let u: URL;
   try { u = new URL(url); } catch { return undefined; }
   if (u.searchParams.has('socketPath') || u.searchParams.has('ssl')) return undefined;
-  if (!['localhost', '127.0.0.1', '::1', '[::1]'].includes(u.hostname)) return undefined;
+  // MySQL odati: "localhost" — socket; 127.0.0.1 — TCP (ruxsatlar boshqacha bo'lishi mumkin)
+  if (u.hostname !== 'localhost') return undefined;
   return SOCKETS.find((p) => exists(p));
 }
 
