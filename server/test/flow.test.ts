@@ -186,6 +186,24 @@ describe("to'liq oqim: bot → kamera → raqam", () => {
   });
 });
 
+describe('saqlash kanali avtomatik', () => {
+  it('bot kanalga admin qilinsa — kanal ID o‘zi yoziladi; bor bo‘lsa tegilmaydi', async () => {
+    const secret = (await ctx.settings.secrets()).webhookSecret;
+    const before = (await ctx.settings.get()).storageChannels;
+    await ctx.settings.update({ storageChannels: [] });
+    const post = (id: number, status: string) => app.inject({ method: 'POST', url: '/tg/webhook',
+      headers: { 'x-telegram-bot-api-secret-token': secret, 'content-type': 'application/json' },
+      payload: JSON.stringify({ update_id: upd++, my_chat_member: { chat: { id, type: 'channel', title: 'Rasmlar' }, from: tgUser, date: 1, new_chat_member: { status } } }) });
+    await post(-1001111111111, 'member');
+    expect((await ctx.settings.get()).storageChannels).toEqual([]);
+    await post(-1001111111111, 'administrator');
+    expect((await ctx.settings.get()).storageChannels).toEqual(['-1001111111111']);
+    await post(-1002222222222, 'administrator');
+    expect((await ctx.settings.get()).storageChannels).toEqual(['-1001111111111']);
+    await ctx.settings.update({ storageChannels: before });
+  });
+});
+
 describe('statik sahifalar', () => {
   it('Mini App va panel fayllari beriladi', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'kw-'));

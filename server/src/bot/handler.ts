@@ -1,5 +1,5 @@
 import type { Ctx } from '../context.js';
-import { esc } from '../context.js';
+import { audit, esc } from '../context.js';
 import { one } from '../db.js';
 import { cleanName, nicePhone, normPhone } from '../lib/phone.js';
 import { fmtDate } from '../lib/time.js';
@@ -19,7 +19,7 @@ type Msg = {
 export type Update = {
   update_id: number;
   message?: Msg;
-  my_chat_member?: { chat: { id: number; type: string }; from: TgFrom; new_chat_member: { status: string } };
+  my_chat_member?: { chat: { id: number; type: string; title?: string }; from: TgFrom; new_chat_member: { status: string } };
 };
 
 export function mainKeyboard() {
@@ -42,6 +42,18 @@ export function cameraButton(ctx: Ctx) {
 
 /** Bitta Telegram yangilanishini qayta ishlaydi. */
 export async function handleUpdate(ctx: Ctx, tg: TgApi, u: Update): Promise<void> {
+  // Botni kanalga admin qilishganda: saqlash kanali hali yo'q bo'lsa — o'zi ulanadi (ID qidirish shart emas)
+  if (u.my_chat_member && u.my_chat_member.chat.type === 'channel') {
+    const { chat, new_chat_member: st } = u.my_chat_member;
+    if (st.status !== 'administrator') return;
+    const s = await ctx.settings.get();
+    const id = String(chat.id);
+    if (s.storageChannels.length === 0) {
+      await ctx.settings.update({ storageChannels: [id] });
+      await audit(ctx, 'Telegram', 'storage.auto', id, { title: chat.title ?? null });
+    }
+    return;
+  }
   if (u.my_chat_member && u.my_chat_member.chat.type === 'private') {
     const blocked = ['kicked', 'left'].includes(u.my_chat_member.new_chat_member.status) ? 1 : 0;
     await ctx.db.query('UPDATE users SET bot_blocked = ?, updated_at = UTC_TIMESTAMP(3) WHERE tg_id = ?', [blocked, u.my_chat_member.from.id]);
