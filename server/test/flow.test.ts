@@ -207,7 +207,11 @@ describe('AI tekshiruv va ishtirokchini o‘chirish', () => {
   it('Gemini kaliti: format va sinov; qaytarilmaydi', async () => {
     await smy('PUT', '/settings', { paused: false });
     expect((await smy('PUT', '/ai', { key: 'yomon kalit' })).statusCode).toBe(400);
-    expect((await smy('PUT', '/ai', { key: 'AIzaBADKEY_sinov_kaliti_0000000000' })).json().error).toBe('key_invalid');
+    expect((await smy('PUT', '/ai', { key: 'AIzaBADKEY_sinov_kaliti_0000000000' })).json().error.code).toBe('key_invalid');
+    expect((await smy('PUT', '/ai', { key: 'kalit yo‘q' })).json().error.code).toBe('key_format');
+    // nusxalashda tushgan bo'shliq/yangi qator olib tashlanadi; nuqtali yangi kalit ko'rinishi ham formatdan o'tadi (Google tekshiradi)
+    expect((await smy('PUT', '/ai', { key: ' AQ.Ab8RN6_sinov-kalit.000000000000 \n' })).json().error.code).toBe('key_invalid');
+    await smy('PUT', '/ai', { key: null });
     expect((await smy('PUT', '/ai', { key: 'AIzaGOODKEY_sinov_kaliti_000000000' })).json()).toMatchObject({ ok: true, configured: true });
     const st = (await smy('GET', '/settings')).json();
     expect(st.ai.configured).toBe(true);

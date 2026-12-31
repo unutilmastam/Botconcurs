@@ -208,12 +208,23 @@ function smyOnly(r: FastifyInstance, ctx: Ctx): void {
 
   /** K9: Gemini kaliti (shifrlab saqlanadi, qaytarilmaydi). Saqlashdan oldin kalit sinab ko'riladi. */
   r.put('/ai', async (req, reply) => {
-    const b = z.object({ key: z.string().trim().min(20).max(200).regex(/^[A-Za-z0-9_-]+$/).nullable() }).safeParse(req.body);
-    if (!b.success) return bad(reply, 'key_format');
+    // Kalit ichidagi ko'rinmas belgilar/bo'shliqlar (nusxalashda tushib qoladi) olib tashlanadi
+    const raw = (req.body as { key?: unknown } | null)?.key;
+    const key = typeof raw === 'string' ? raw.replace(/[\s\u200B-\u200D\uFEFF"'`]/g, '') : raw;
+    const b = z.object({ key: z.string().min(20).max(300).regex(/^[A-Za-z0-9._~+/=-]+$/).nullable() }).safeParse({ key });
+    const fail = (code: string, message: string, status = 400) => reply.code(status).send({ error: { code, message } });
+    if (!b.success) return fail('key_format', `Kalit ko'rinishi noto'g'ri (${typeof key === 'string' ? key.length : 0} belgi). AI Studio'dan kalitni nusxalash tugmasi bilan qayta nusxalang.`);
     if (b.data.key) {
       const res = await fetch(`${ctx.cfg.GEMINI_API_BASE}/v1beta/models?pageSize=1`, { headers: { 'x-goog-api-key': b.data.key }, signal: AbortSignal.timeout(10_000) }).catch(() => null);
-      if (!res) return reply.code(502).send({ error: 'ai_unreachable' });
-      if (res.status === 400 || res.status === 401 || res.status === 403) return bad(reply, 'key_invalid');
+      if (!res) return fail('ai_unreachable', "Konkurs serveri Google bilan bog'lana olmadi. Birozdan keyin qayta urinib ko'ring.", 502);
+      if (!res.ok && res.status !== 429) {
+        const j = (await res.json().catch(() => null)) as { error?: { message?: string; status?: string } } | null;
+        const gm = (j?.error?.message ?? '').replace(/AIza[0-9A-Za-z_-]+/g, '***').slice(0, 200);
+        req.log.warn({ status: res.status, gstatus: j?.error?.status, gm }, 'gemini key check failed');
+        if (/location is not supported/i.test(gm)) return fail('ai_region', `Google bu server joylashgan mamlakatdan Gemini'ga ruxsat bermayapti. (${gm})`);
+        if (/not been used|disabled|SERVICE_DISABLED/i.test(gm + (j?.error?.status ?? ''))) return fail('ai_disabled', `Kalit loyihasida Gemini API yoqilmagan. AI Studio'da yangi kalit oching. (${gm})`);
+        return fail('key_invalid', `Google kalitni qabul qilmadi: ${gm || `HTTP ${res.status}`}. Yangi kalit yaratilgan bo'lsa, 1–2 daqiqa kutib qayta urinib ko'ring.`);
+      }
     }
     await ctx.settings.setAiKey(b.data.key);
     await audit(ctx, req.smyActor ?? null, b.data.key ? 'ai.key_set' : 'ai.key_remove', null);

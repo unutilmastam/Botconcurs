@@ -39,7 +39,9 @@ function failSafe(stage: string, e: unknown): void {
 let stage = 'sozlama (.env / Environment variables)';
 try {
 const cfg = loadConfig();
-const app = Fastify({ logger: { level: cfg.NODE_ENV === 'production' ? 'info' : 'debug' }, trustProxy: true, bodyLimit: 1024 * 1024 });
+const app = Fastify({ logger: { level: cfg.NODE_ENV === 'production' ? 'info' : 'debug' }, trustProxy: true, bodyLimit: 1024 * 1024,
+  // Eski webhook/Mini App manzillarida "//tg/webhook" bo'lishi mumkin (PUBLIC_URL oxirida "/")
+  rewriteUrl: (req) => (req.url ?? '/').replace(/^\/{2,}/, '/') });
 stage = 'baza (DATABASE_URL)';
 const db = createDb(cfg.DATABASE_URL);
 await db.query('SELECT 1');

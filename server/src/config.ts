@@ -10,7 +10,7 @@ const schema = z.object({
   /** kamida 32 belgi: sozlamalarni (bot tokeni) shifrlash va sessiyalar uchun */
   APP_SECRET: z.string().min(32),
   /** Mini App va admin ochiladigan manzil, masalan https://konkurs.barff.uz */
-  PUBLIC_URL: z.string().url(),
+  PUBLIC_URL: z.string().url().transform((u) => u.replace(/\/+$/, '')),
   /** vaqtinchalik rasmlar papkasi (public_html dan tashqarida) */
   TMP_DIR: z.string().default('.tmp'),
   /**
