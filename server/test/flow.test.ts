@@ -25,6 +25,9 @@ let app: FastifyInstance;
 let db: Db;
 let ctx: Ctx;
 let msgId = 100;
+/** soxta Gemini javobi */
+let gemini: { verdict: string; confidence: number; reason: string } | 'down' = { verdict: 'barff', confidence: 0.95, reason: 'BARFF shishasi' };
+let geminiCalls = 0;
 
 async function startMockTelegram(): Promise<string> {
   tg = Fastify();
@@ -38,6 +41,14 @@ async function startMockTelegram(): Promise<string> {
     if (method === 'getChat') return { ok: true, result: { id: -100123, title: 'Saqlash', type: 'channel' } };
     if (method === 'getFile') return { ok: true, result: { file_path: 'photos/x.jpg' } };
     return { ok: true, result: { message_id: ++msgId, chat: { id: 1, type: 'private' } } };
+  });
+  tg.get('/v1beta/models', async (req, reply) => (req.headers['x-goog-api-key'] === 'AIzaGOODKEY_sinov_kaliti_000000000' ? { models: [] } : reply.code(400).send({ error: { message: 'API key not valid' } })));
+  tg.post('/v1beta/models/:model', async (req, reply) => {
+    geminiCalls++;
+    if (gemini === 'down') return reply.code(503).send({ error: { message: 'overloaded' } });
+    const b = req.body as { contents: { parts: unknown[] }[] };
+    expect(b.contents[0]!.parts.length).toBeGreaterThanOrEqual(3); // namunalar + rasm + matn
+    return { candidates: [{ content: { parts: [{ text: JSON.stringify(gemini) }] } }] };
   });
   tg.get('/file/bot:token/*', async (_req, reply) => reply.type('image/jpeg').send(Buffer.from([0xff, 0xd8, 0xff, 0xd9])));
   return tg.listen({ port: 0, host: '127.0.0.1' }).then((a) => a);
@@ -66,7 +77,7 @@ beforeAll(async () => {
   db = createDb(URL_DB);
   for (const t of ['panel_sessions', 'panel_users', 'draws', 'broadcasts', 'settings', 'admin_logs', 'capture_tokens', 'photo_rejections', 'photos', 'participants', 'counters', 'users', 'schema_migrations']) await db.query(`DROP TABLE IF EXISTS ${t}`);
   await migrate(db, join(__dirname, '../migrations'));
-  const cfg = loadConfig({ DATABASE_URL: URL_DB, APP_SECRET: 's'.repeat(40), PUBLIC_URL: 'https://konkurs.example.uz', SMY_KEY: KEY, TG_API_BASE: base, WORKER: 'off', TMP_DIR: mkdtempSync(join(tmpdir(), 'kk-')), NODE_ENV: 'test' });
+  const cfg = loadConfig({ DATABASE_URL: URL_DB, APP_SECRET: 's'.repeat(40), PUBLIC_URL: 'https://konkurs.example.uz', SMY_KEY: KEY, TG_API_BASE: base, GEMINI_API_BASE: base, WORKER: 'off', TMP_DIR: mkdtempSync(join(tmpdir(), 'kk-')), NODE_ENV: 'test' });
   ctx = makeCtx(cfg, db, Fastify().log, join(__dirname, '../assets'));
   app = await buildApp(ctx);
 }, 30_000);
@@ -183,6 +194,63 @@ describe("to'liq oqim: bot → kamera → raqam", () => {
     expect(logs.items.some((l: { actor: string }) => l.actor === 'Sinov Admin')).toBe(true);
     const pause = await smy('PUT', '/settings', { paused: true });
     expect(pause.statusCode).toBe(200);
+  });
+});
+
+describe('AI tekshiruv va ishtirokchini o‘chirish', () => {
+  const initData = () => signInitData(tgUser, TOKEN);
+  const shoot = async () => {
+    const tok = (await app.inject({ method: 'POST', url: '/api/app/capture-token', headers: { 'x-init-data': initData() } })).json().token as string;
+    return app.inject({ method: 'POST', url: '/api/app/photo', headers: { 'x-init-data': initData(), 'x-capture-token': tok, 'content-type': 'image/jpeg' },
+      payload: readFileSync(join(__dirname, 'fixtures', 'live.jpg')) });
+  };
+  it('Gemini kaliti: format va sinov; qaytarilmaydi', async () => {
+    await smy('PUT', '/settings', { paused: false });
+    expect((await smy('PUT', '/ai', { key: 'yomon kalit' })).statusCode).toBe(400);
+    expect((await smy('PUT', '/ai', { key: 'AIzaBADKEY_sinov_kaliti_0000000000' })).json().error).toBe('key_invalid');
+    expect((await smy('PUT', '/ai', { key: 'AIzaGOODKEY_sinov_kaliti_000000000' })).json()).toMatchObject({ ok: true, configured: true });
+    const st = (await smy('GET', '/settings')).json();
+    expect(st.ai.configured).toBe(true);
+    expect(JSON.stringify(st)).not.toContain('GOODKEY');
+  });
+  it('SMY o‘chiradi → xabar boradi → qaytadan qatnasha oladi; BARFF bo‘lmasa rad', async () => {
+    const list = (await smy('GET', '/participants')).json();
+    const first = list.items.find((x: { code: string }) => x.code === 'BARFF-000001');
+    tgCalls = [];
+    expect((await smy('DELETE', `/participants/${first.id}?notify=1`)).statusCode).toBe(200);
+    expect(lastText()).toContain("o'chirildi");
+    expect((await smy('GET', `/participants/${first.id}`)).statusCode).toBe(404);
+    // boshqa narsa → rad etiladi, raqam berilmaydi
+    gemini = { verdict: 'other', confidence: 0.9, reason: 'Boshqa brend' };
+    const bad = await shoot();
+    expect(bad.statusCode).toBe(422);
+    expect(bad.json()).toMatchObject({ error: 'not_barff' });
+    expect(bad.json().message).toContain('BARFF');
+    // ishonch past → qabul, lekin shubhali
+    gemini = { verdict: 'barff', confidence: 0.4, reason: 'aniq emas' };
+    const unsure = await shoot();
+    expect(unsure.statusCode).toBe(200);
+    const p2 = (await smy('GET', '/participants')).json().items.find((x: { code: string }) => x.code === unsure.json().code);
+    expect(p2).toMatchObject({ status: 'suspicious', ai: { verdict: 'barff', confidence: 0.4 } });
+    // yana o'chirib, AI ishlamay qolsa — to'xtatmaydi, shubhali qiladi
+    await smy('DELETE', `/participants/${p2.id}`);
+    gemini = 'down';
+    const down = await shoot();
+    expect(down.statusCode).toBe(200);
+    const p3 = (await smy('GET', '/participants')).json().items.find((x: { code: string }) => x.code === down.json().code);
+    expect(p3).toMatchObject({ status: 'suspicious', ai: { verdict: 'error' } });
+    // AI o'chirilsa — chaqirilmaydi
+    await smy('DELETE', `/participants/${p3.id}`);
+    await smy('PUT', '/settings', { aiMode: 'off' });
+    const before = geminiCalls;
+    gemini = { verdict: 'none', confidence: 0.99, reason: '' };
+    expect((await shoot()).statusCode).toBe(200);
+    expect(geminiCalls).toBe(before);
+    await smy('PUT', '/settings', { aiMode: 'reject' });
+  }, 60_000);
+  it('zavod paneli o‘chira olmaydi', async () => {
+    const r = await app.inject({ method: 'DELETE', url: '/panel/api/participants/1', headers: { 'x-panel': '1' } });
+    expect([401, 404]).toContain(r.statusCode);
   });
 });
 

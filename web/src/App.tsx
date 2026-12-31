@@ -122,7 +122,7 @@ export function App() {
             <div className="btns">
               <button className="b2 s" onClick={retake} disabled={view.sending}><IRetake size={18} sw={2.4} />Qayta olish</button>
               <button className="b2 p" onClick={() => void submit()} disabled={view.sending}>
-                {view.sending ? <><span className="spin sm" />Yuborilmoqda</> : <>Yuborish<IArrow size={18} sw={2.6} /></>}
+                {view.sending ? <><span className="spin sm" />Tekshirilmoqda</> : <>Yuborish<IArrow size={18} sw={2.6} /></>}
               </button>
             </div>
           </div>

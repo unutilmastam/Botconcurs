@@ -23,6 +23,12 @@ export const publicSettingsSchema = z.object({
   screenFlagAt: z.number().min(0).max(100),
   paused: z.boolean(),
   pausedText: z.string().min(2).max(1000),
+  /** K9: AI (Gemini) bilan BARFF mahsulotini aniqlash. Kalit kiritilmaguncha ishlamaydi. */
+  aiMode: z.enum(screenModes),
+  aiModel: z.string().regex(/^[a-z0-9.-]{3,60}$/),
+  aiMinConfidence: z.number().min(0.3).max(0.95),
+  aiHint: z.string().max(600),
+  notBarffText: z.string().min(2).max(500),
 });
 export type PublicSettings = z.infer<typeof publicSettingsSchema>;
 
@@ -45,9 +51,14 @@ export const DEFAULTS: PublicSettings = {
   screenFlagAt: 35,
   paused: false,
   pausedText: 'Konkurs vaqtincha to‘xtatilgan. Tez orada davom etadi.',
+  aiMode: 'reject',
+  aiModel: 'gemini-2.5-flash',
+  aiMinConfidence: 0.6,
+  aiHint: '',
+  notBarffText: "Rasmda BARFF mahsuloti topilmadi. Faqat BARFF mahsulotini rasmga oling: shisha va yorliq aniq ko'rinsin.",
 };
 
-export type BotSecrets = { botToken: string | null; botUsername: string | null; webhookSecret: string };
+export type BotSecrets = { botToken: string | null; botUsername: string | null; webhookSecret: string; aiKey: string | null };
 
 export class Settings {
   private cache: { pub: PublicSettings; sec: BotSecrets; at: number } | null = null;
@@ -71,7 +82,9 @@ export class Settings {
     if (typeof raw.botTokenBox === 'string') { try { botToken = decrypt(raw.botTokenBox, this.secret); } catch { botToken = null; } }
     let webhookSecret = typeof raw.webhookSecret === 'string' ? raw.webhookSecret : '';
     if (!webhookSecret) { webhookSecret = token(24); await this.put('webhookSecret', webhookSecret); }
-    const sec: BotSecrets = { botToken, botUsername: typeof raw.botUsername === 'string' ? raw.botUsername : null, webhookSecret };
+    let aiKey: string | null = null;
+    if (typeof raw.aiKeyBox === 'string') { try { aiKey = decrypt(raw.aiKeyBox, this.secret); } catch { aiKey = null; } }
+    const sec: BotSecrets = { botToken, botUsername: typeof raw.botUsername === 'string' ? raw.botUsername : null, webhookSecret, aiKey };
     this.cache = { pub, sec, at: Date.now() };
     return this.cache;
   }
@@ -95,6 +108,13 @@ export class Settings {
     if (tokenValue) await this.put('botTokenBox', encrypt(tokenValue, this.secret));
     else await run(this.db, "DELETE FROM settings WHERE k IN ('botTokenBox','botUsername')");
     if (username) await this.put('botUsername', username);
+    this.invalidate();
+  }
+
+  /** Gemini kaliti: shifrlab saqlanadi, hech qachon qaytarilmaydi. null — o'chirish. */
+  async setAiKey(key: string | null): Promise<void> {
+    if (key) await this.put('aiKeyBox', encrypt(key, this.secret));
+    else await run(this.db, "DELETE FROM settings WHERE k = 'aiKeyBox'");
     this.invalidate();
   }
 

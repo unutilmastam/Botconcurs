@@ -1,15 +1,17 @@
 import { randomInt } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readFile, unlink } from 'node:fs/promises';
 import type { FastifyInstance, FastifyReply, FastifyRequest, RouteShorthandOptions } from 'fastify';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
+import { cameraButton } from '../bot/handler.js';
 import { T } from '../bot/texts.js';
 import type { Ctx } from '../context.js';
 import { audit } from '../context.js';
-import { all, one, run } from '../db.js';
+import { all, one, run, tx } from '../db.js';
 import { hmacHex, safeEqual, sha256 } from '../lib/crypto.js';
 import { nicePhone } from '../lib/phone.js';
 import { fmtTashkent } from '../lib/time.js';
+import { checkProduct, DEFAULT_AI_MODEL } from '../image/product.js';
 import { contestOpen, publicSettingsSchema } from '../settings.js';
 import { TgApi, TgError } from '../telegram/api.js';
 import { audienceSql } from '../worker.js';
@@ -123,7 +125,7 @@ export function register(r: FastifyInstance, ctx: Ctx, need: Need, full: boolean
     const base = `FROM participants p JOIN users u ON u.id = p.user_id LEFT JOIN photos ph ON ph.participant_id = p.id WHERE ${where.join(' AND ')}`;
     const total = n((await one(ctx.db, `SELECT COUNT(*) AS n ${base}`, params))?.n);
     const rows = await all(ctx.db,
-      `SELECT p.id, p.code, p.seq, p.status, p.screen_score, p.note, p.created_at, u.tg_id, u.username, u.full_name, u.phone, u.bot_blocked,
+      `SELECT p.id, p.code, p.seq, p.status, p.screen_score, p.ai_verdict, p.ai_confidence, p.ai_reason, p.note, p.created_at, u.tg_id, u.username, u.full_name, u.phone, u.bot_blocked,
         ph.id AS photo_id, ph.status AS photo_status ${base} ORDER BY p.seq DESC LIMIT ? OFFSET ?`,
       [...params, q.size, (q.page - 1) * q.size]);
     return { total, page: q.page, size: q.size, items: rows.map(row) };
@@ -132,7 +134,7 @@ export function register(r: FastifyInstance, ctx: Ctx, need: Need, full: boolean
   r.get('/participants/:id', need('view'), async (req, reply) => {
     const id = Number((req.params as { id: string }).id);
     const p = await one(ctx.db,
-      `SELECT p.id, p.code, p.seq, p.status, p.screen_score, p.note, p.created_at, u.tg_id, u.username, u.full_name, u.phone, u.bot_blocked,
+      `SELECT p.id, p.code, p.seq, p.status, p.screen_score, p.ai_verdict, p.ai_confidence, p.ai_reason, p.note, p.created_at, u.tg_id, u.username, u.full_name, u.phone, u.bot_blocked,
         u.registered_at, ph.id AS photo_id, ph.status AS photo_status, ph.width, ph.height, ph.bytes, ph.attempts, ph.last_error, ph.stored_at
        FROM participants p JOIN users u ON u.id = p.user_id LEFT JOIN photos ph ON ph.participant_id = p.id WHERE p.id = ?`, [id]);
     if (!p) return bad(reply, 'not_found', 404);
@@ -194,7 +196,7 @@ function smyOnly(r: FastifyInstance, ctx: Ctx): void {
   // --- sozlamalar ---
   r.get('/settings', async () => {
     const sec = await ctx.settings.secrets();
-    return { settings: await ctx.settings.get(), bot: { connected: !!sec.botToken, username: sec.botUsername }, webhookUrl: `${ctx.cfg.PUBLIC_URL}/tg/webhook` };
+    return { settings: await ctx.settings.get(), bot: { connected: !!sec.botToken, username: sec.botUsername }, ai: { configured: !!sec.aiKey, defaultModel: DEFAULT_AI_MODEL }, webhookUrl: `${ctx.cfg.PUBLIC_URL}/tg/webhook` };
   });
   r.put('/settings', async (req, reply) => {
     const patch = publicSettingsSchema.partial().safeParse(req.body);
@@ -202,6 +204,60 @@ function smyOnly(r: FastifyInstance, ctx: Ctx): void {
     const next = await ctx.settings.update(patch.data);
     await audit(ctx, req.smyActor ?? null, 'settings.update', null, Object.keys(patch.data));
     return { settings: next };
+  });
+
+  /** K9: Gemini kaliti (shifrlab saqlanadi, qaytarilmaydi). Saqlashdan oldin kalit sinab ko'riladi. */
+  r.put('/ai', async (req, reply) => {
+    const b = z.object({ key: z.string().trim().min(20).max(200).regex(/^[A-Za-z0-9_-]+$/).nullable() }).safeParse(req.body);
+    if (!b.success) return bad(reply, 'key_format');
+    if (b.data.key) {
+      const res = await fetch(`${ctx.cfg.GEMINI_API_BASE}/v1beta/models?pageSize=1`, { headers: { 'x-goog-api-key': b.data.key }, signal: AbortSignal.timeout(10_000) }).catch(() => null);
+      if (!res) return reply.code(502).send({ error: 'ai_unreachable' });
+      if (res.status === 400 || res.status === 401 || res.status === 403) return bad(reply, 'key_invalid');
+    }
+    await ctx.settings.setAiKey(b.data.key);
+    await audit(ctx, req.smyActor ?? null, b.data.key ? 'ai.key_set' : 'ai.key_remove', null);
+    return { ok: true, configured: !!b.data.key };
+  });
+  /** Sinov: rasm yuborib AI qarorini ko'rish (ishtirokchi yaratilmaydi). */
+  r.post('/ai/test', { bodyLimit: 10 * 1024 * 1024 }, async (req, reply) => {
+    const b = z.object({ imageBase64: z.string().min(100).max(9_000_000) }).safeParse(req.body);
+    if (!b.success) return bad(reply, 'image');
+    const { aiKey } = await ctx.settings.secrets();
+    if (!aiKey) return bad(reply, 'no_key', 409);
+    let jpeg: Buffer;
+    try {
+      const { Jimp } = await import('jimp');
+      const img = await Jimp.read(Buffer.from(b.data.imageBase64, 'base64'));
+      const { width: w, height: h } = img.bitmap;
+      if (Math.max(w, h) > 1024) { if (w >= h) img.resize({ w: 1024 }); else img.resize({ h: 1024 }); }
+      jpeg = await img.getBuffer('image/jpeg', { quality: 82 });
+    } catch { return bad(reply, 'image'); }
+    const s = await ctx.settings.get();
+    const t0 = Date.now();
+    const v = await checkProduct({ base: ctx.cfg.GEMINI_API_BASE, key: aiKey, model: s.aiModel, hint: s.aiHint, assetsDir: ctx.assetsDir, jpeg });
+    if (!v) return reply.code(502).send({ error: 'ai_failed' });
+    return { ...v, ms: Date.now() - t0 };
+  });
+
+  /** Ishtirokchini butunlay o'chirish: raqam va rasm yozuvi o'chadi, odam qaytadan qatnasha oladi. */
+  r.delete('/participants/:id', async (req, reply) => {
+    const id = Number((req.params as { id: string }).id);
+    const notify = (req.query as { notify?: string }).notify === '1';
+    const p = await one<{ code: string; tg_id: number; user_id: number; tmp_path: string | null }>(ctx.db,
+      'SELECT p.code, p.user_id, u.tg_id, ph.tmp_path FROM participants p JOIN users u ON u.id = p.user_id LEFT JOIN photos ph ON ph.participant_id = p.id WHERE p.id = ?', [id]);
+    if (!p) return bad(reply, 'not_found', 404);
+    await tx(ctx.db, async (c) => {
+      await run(c, 'DELETE FROM photos WHERE participant_id = ?', [id]);
+      await run(c, 'DELETE FROM participants WHERE id = ?', [id]);
+    });
+    if (p.tmp_path) await unlink(p.tmp_path).catch(() => undefined);
+    await audit(ctx, req.smyActor ?? null, 'participant.delete', p.code, { notify });
+    if (notify) {
+      const tg = await ctx.tg();
+      if (tg) await tg.call('sendMessage', { chat_id: p.tg_id, text: T.deleted(p.code), reply_markup: cameraButton(ctx) }).catch(() => undefined);
+    }
+    return { ok: true };
   });
 
   /** Bot tokenini ulash: getMe → webhook → menyu tugmasi. Token shifrlab saqlanadi va qaytarilmaydi. */
@@ -343,6 +399,7 @@ function row(p: Record<string, unknown>) {
     note: (p.note as string | null) ?? null, createdAt: p.created_at, tgId: n(p.tg_id), username: (p.username as string | null) ?? null,
     name: (p.full_name as string | null) ?? '', phone: nicePhone(String(p.phone ?? '')), botBlocked: !!p.bot_blocked,
     photoId: p.photo_id ? n(p.photo_id) : null, photoStatus: (p.photo_status as string | null) ?? null,
+    ai: p.ai_verdict ? { verdict: p.ai_verdict as string, confidence: p.ai_confidence === null ? null : n(p.ai_confidence), reason: (p.ai_reason as string | null) ?? '' } : null,
   };
 }
 

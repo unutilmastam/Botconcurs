@@ -9,6 +9,7 @@ export type Ctx = {
   cfg: Config;
   db: Db;
   settings: Settings;
+  assetsDir: string;
   wm: Watermarker;
   log: FastifyBaseLogger;
   /** Bot tokeni ulangan bo'lsa — Telegram klienti. */
@@ -21,7 +22,7 @@ export function makeCtx(cfg: Config, db: Db, log: FastifyBaseLogger, assetsDir: 
   const settings = new Settings(db, cfg.APP_SECRET);
   let cached: { token: string; api: TgApi } | null = null;
   const ctx: Ctx = {
-    cfg, db, settings, log,
+    cfg, db, settings, log, assetsDir,
     wm: new Watermarker(assetsDir),
     async tg() {
       const { botToken } = await settings.secrets();

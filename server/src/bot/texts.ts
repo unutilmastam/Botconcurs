@@ -35,4 +35,5 @@ export const T = {
   statusNew: "Ro'yxatdan o'tmagan",
   revoked: (code: string, note: string) => `Ishtirokingiz (${code}) bekor qilindi.${note ? `\nSabab: ${note}` : ''}`,
   restored: (code: string) => `Ishtirokingiz (${code}) qayta tiklandi.`,
+  deleted: (code: string) => `Ishtirokingiz (${code}) o'chirildi. Xohlasangiz, BARFF mahsulotini qaytadan rasmga olib, yana qatnashishingiz mumkin.`,
 } as const;

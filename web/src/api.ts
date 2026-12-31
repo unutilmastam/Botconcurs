@@ -30,6 +30,7 @@ export const ERRORS: Record<string, string> = {
   auth: "Ilovani bot ichidagi «Rasmga olish» tugmasi orqali oching.",
   screen: "Rasm ekrandan yoki boshqa rasm ustidan olinganga o'xshaydi. Mahsulotning o'zini jonli rasmga oling.",
   duplicate: 'Bu rasm avval yuborilgan. Yangi jonli rasm oling.',
+  not_barff: "Rasmda BARFF mahsuloti topilmadi. Faqat BARFF mahsulotini rasmga oling.",
   too_small: "Rasm juda kichik. Kamerani mahsulotga yaqinroq tuting.",
   too_big: 'Rasm hajmi juda katta.',
   bad_type: "Rasm formati noto'g'ri.",
@@ -42,4 +43,8 @@ export const ERRORS: Record<string, string> = {
   banned: 'Kechirasiz, siz konkursda qatnasha olmaysiz.',
   server: "Xatolik yuz berdi. Qayta urinib ko'ring.",
 };
-export const errText = (e: unknown): string => ERRORS[e instanceof ApiError ? e.code : 'server'] ?? ERRORS.server!;
+export const errText = (e: unknown): string => {
+  // server matni (SMY'da o'zgartiriladi) — faqat BARFF tekshiruvi uchun
+  if (e instanceof ApiError && e.code === 'not_barff' && typeof e.extra.message === 'string' && e.extra.message) return e.extra.message;
+  return ERRORS[e instanceof ApiError ? e.code : 'server'] ?? ERRORS.server!;
+};

@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import type { Ctx } from './context.js';
 import { one, run, tx } from './db.js';
 import { analyze, ImageError } from './image/process.js';
+import { checkProduct, decide, type ProductVerdict } from './image/product.js';
 import { sha256, token } from './lib/crypto.js';
 import { participantCode } from './lib/phone.js';
 import { contestOpen } from './settings.js';
@@ -38,7 +39,7 @@ export async function issueCaptureToken(ctx: Ctx, user: UserRow): Promise<string
 
 export type SubmitResult =
   | { ok: true; code: string; createdAt: string; suspicious: boolean }
-  | { ok: false; error: 'not_registered' | 'closed' | 'paused' | 'banned' | 'token' | 'already' | 'screen' | 'duplicate' | 'too_many' | ImageError['code']; code?: string };
+  | { ok: false; error: 'not_registered' | 'closed' | 'paused' | 'banned' | 'token' | 'already' | 'screen' | 'not_barff' | 'duplicate' | 'too_many' | ImageError['code']; code?: string; message?: string };
 
 export async function submitPhoto(ctx: Ctx, user: UserRow, captureToken: string, body: Buffer): Promise<SubmitResult> {
   const st = await appState(ctx, user);
@@ -66,9 +67,27 @@ export async function submitPhoto(ctx: Ctx, user: UserRow, captureToken: string,
     await run(ctx.db, 'INSERT INTO photo_rejections (user_id, reason, score, created_at) VALUES (?, ?, ?, UTC_TIMESTAMP(3))', [user.id, 'screen', score]);
     return { ok: false, error: 'screen' };
   }
-  const suspicious = s.screenMode !== 'off' && score >= s.screenFlagAt;
+  let suspicious = s.screenMode !== 'off' && score >= s.screenFlagAt;
   const digest = sha256(body);
   if (await one(ctx.db, 'SELECT id FROM photos WHERE sha256 = ?', [digest])) return { ok: false, error: 'duplicate' };
+
+  // K9: BARFF mahsuloti bormi (AI). Kalit yo'q yoki o'chirilgan bo'lsa — o'tkaziladi.
+  let ai: ProductVerdict | null = null;
+  const { aiKey } = await ctx.settings.secrets();
+  if (aiKey && s.aiMode !== 'off') {
+    const small = analyzed.img.clone();
+    const { width: w0, height: h0 } = small.bitmap;
+    if (Math.max(w0, h0) > 1024) { if (w0 >= h0) small.resize({ w: 1024 }); else small.resize({ h: 1024 }); }
+    ai = await checkProduct({ base: ctx.cfg.GEMINI_API_BASE, key: aiKey, model: s.aiModel, hint: s.aiHint, assetsDir: ctx.assetsDir,
+      jpeg: await small.getBuffer('image/jpeg', { quality: 82 }) });
+    const d = decide(s.aiMode, s.aiMinConfidence, ai);
+    if (d === 'reject') {
+      await run(ctx.db, 'INSERT INTO photo_rejections (user_id, reason, score, created_at) VALUES (?, ?, ?, UTC_TIMESTAMP(3))', [user.id, 'not_barff', ai ? ai.confidence * 100 : null]);
+      return { ok: false, error: 'not_barff', message: s.notBarffText };
+    }
+    if (d === 'flag') suspicious = true;
+  }
+  const aiCols = ai ? [ai.verdict, ai.confidence, ai.reason || null] : aiKey && s.aiMode !== 'off' ? ['error', null, 'AI tekshira olmadi'] : [null, null, null];
 
   // asl rasm (kichraytirilgan) — vaqtincha; belgi va Telegramga saqlash navbatda
   const dir = ctx.cfg.TMP_DIR;
@@ -88,8 +107,8 @@ export async function submitPhoto(ctx: Ctx, user: UserRow, captureToken: string,
       const code = participantCode(seq);
       const now = new Date();
       const pr = await run(c,
-        'INSERT INTO participants (user_id, seq, code, status, screen_score, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-        [user.id, seq, code, suspicious ? 'suspicious' : 'active', score, now, now]);
+        'INSERT INTO participants (user_id, seq, code, status, screen_score, ai_verdict, ai_confidence, ai_reason, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        [user.id, seq, code, suspicious ? 'suspicious' : 'active', score, ...aiCols, now, now]);
       await run(c,
         `INSERT INTO photos (participant_id, status, tmp_path, width, height, bytes, sha256, screen_score, next_try_at, created_at)
          VALUES (?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?)`,

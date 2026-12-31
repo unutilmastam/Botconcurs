@@ -51,6 +51,6 @@ export function appRoutes(app: FastifyInstance, ctx: Ctx): void {
     const r = await submitPhoto(ctx, u, typeof tok === 'string' ? tok : '', req.body);
     if (r.ok) return { code: r.code, createdAt: r.createdAt };
     const status = r.error === 'already' ? 409 : r.error === 'too_many' ? 429 : r.error === 'token' ? 403 : 422;
-    return reply.code(status).send({ error: r.error, code: r.code });
+    return reply.code(status).send({ error: r.error, code: r.code, message: r.message });
   });
 }

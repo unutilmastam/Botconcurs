@@ -20,6 +20,8 @@ const schema = z.object({
   SMY_KEY: z.string().min(32),
   /** sinov uchun Telegram API manzilini almashtirish mumkin */
   TG_API_BASE: z.string().url().default('https://api.telegram.org'),
+  /** sinov uchun Gemini API manzilini almashtirish mumkin */
+  GEMINI_API_BASE: z.string().url().default('https://generativelanguage.googleapis.com'),
   /** navbat ishchisi ichki taymer bilan ishlasinmi (testda o'chiriladi) */
   WORKER: z.enum(['on', 'off']).default('on'),
   WEB_DIR: z.string().default(''),
