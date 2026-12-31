@@ -5,7 +5,7 @@ import { z } from 'zod';
 /**
  * K9: rasmda BARFF mahsuloti borligini Gemini (Google) bilan tekshirish.
  * Kalit SMY'da kiritiladi, shifrlangan holda saqlanadi; brauzerga va loglarga chiqmaydi.
- * Namuna rasmlar (assets/refs) — BARFF qadoqining ko'rinishi (MOCK 3D maket).
+ * Namuna rasm (assets/refs/barff-real.jpg) — BARFF'ning haqiqiy mahsulotlari surati (9 xil: 350 ml va 1 l).
  */
 export type ProductVerdict = { verdict: 'barff' | 'other' | 'none'; confidence: number; reason: string; model: string };
 
@@ -22,7 +22,10 @@ const answerSchema = z.object({
 });
 
 const PROMPT = (hint: string) => `Siz BARFF sharbat brendining reklama konkursi uchun rasm tekshiruvchisisiz.
-Avvalgi rasmlar — BARFF qadoqi NAMUNALARI (350 ml shaffof PET shisha, yashil qopqoq, yorliqda vertikal oq "BARFF" yozuvi va meva surati; ta'mlar har xil bo'lishi mumkin).
+Birinchi rasm — BARFF mahsulotlarining HAQIQIY suratlari jamlanmasi (namuna). BARFF belgilari:
+• 350 ml: silliq, beli ingichkalashgan shaffof PET shisha, YASHIL qopqoq, butun shishani o'rab turgan yorliq; yorliqda vertikal katta oq "BARFF" yozuvi, ostida ruscha ta'm nomi ("...сок"), pastki qismi to'q yashil to'lqin va meva surati, "350 мл".
+• 1 l: tepasi do'mboq shaffof shisha, YASHIL qopqoq, pastki yorliqda vertikal "BARFF®" (serifli), "100% СОК", "1л БЕЗ КОНСЕРВАНТОВ".
+• Ta'mlar: apelsin, multifrukt, olma, olcha (vishnya), shaftoli, qulupnay-ananas, anor, mango va boshqalar — yangi ta'm bo'lsa ham dizayn uslubi bir xil.
 OXIRGI rasm — ishtirokchi telefon kamerasida olgan rasm.
 
 Vazifa: oxirgi rasmda haqiqiy BARFF mahsuloti (shisha/qadoq, "BARFF" brendi bilan) aniq ko'rinadimi?
@@ -40,7 +43,7 @@ let refsCache: { dir: string; parts: { inline_data: { mime_type: string; data: s
 async function loadRefs(assetsDir: string) {
   if (refsCache?.dir === assetsDir) return refsCache.parts;
   const dir = join(assetsDir, 'refs');
-  const files = (await readdir(dir).catch(() => [] as string[])).filter((f) => /\.(webp|jpe?g|png)$/i.test(f)).sort().slice(0, 4);
+  const files = (await readdir(dir).catch(() => [] as string[])).filter((f) => /\.(webp|jpe?g|png)$/i.test(f)).sort().slice(0, 2);
   const parts = await Promise.all(files.map(async (f) => {
     const ext = f.split('.').pop()!.toLowerCase();
     const mime = ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
