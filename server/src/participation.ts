@@ -9,9 +9,10 @@ import { participantCode } from './lib/phone.js';
 import { contestOpen } from './settings.js';
 import type { UserRow } from './users.js';
 import { participantOf } from './users.js';
+import { subsOk } from './subs.js';
 
 export type AppState =
-  | { status: 'not_registered' | 'closed' | 'paused' | 'banned'; title: string; message?: string }
+  | { status: 'not_registered' | 'closed' | 'paused' | 'banned' | 'subscribe'; title: string; message?: string }
   | { status: 'ready'; title: string; name: string }
   | { status: 'participant'; title: string; name: string; code: string; createdAt: string; cancelled: boolean };
 
@@ -25,6 +26,8 @@ export async function appState(ctx: Ctx, user: UserRow | null): Promise<AppState
   const open = contestOpen(s);
   if (open === 'paused') return { status: 'paused', title, message: s.pausedText };
   if (open !== 'open') return { status: 'closed', title, message: s.closedText };
+  // K15: obuna shartlari bajarilmagan — Mini App'da ham rasm qabul qilinmaydi
+  if (!(await subsOk(ctx, s, user))) return { status: 'subscribe', title, message: s.subText };
   return { status: 'ready', title, name: user.full_name ?? '' };
 }
 
@@ -39,7 +42,7 @@ export async function issueCaptureToken(ctx: Ctx, user: UserRow): Promise<string
 
 export type SubmitResult =
   | { ok: true; code: string; createdAt: string; suspicious: boolean }
-  | { ok: false; error: 'not_registered' | 'closed' | 'paused' | 'banned' | 'token' | 'already' | 'screen' | 'not_barff' | 'duplicate' | 'too_many' | ImageError['code']; code?: string; message?: string };
+  | { ok: false; error: 'not_registered' | 'closed' | 'paused' | 'banned' | 'subscribe' | 'token' | 'already' | 'screen' | 'not_barff' | 'duplicate' | 'too_many' | ImageError['code']; code?: string; message?: string };
 
 type Inspected = { analyzed: Awaited<ReturnType<typeof analyze>>; score: number; suspicious: boolean; digest: string; ai: ProductVerdict | null; aiUsed: boolean };
 type Fail = Extract<SubmitResult, { ok: false }>;

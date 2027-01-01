@@ -14,7 +14,7 @@ Telegram bot + Mini App (jonli kamera) + server. Boshqaruv **SMY Control** ilova
 ## SMY Control'dan boshqariladi
 
 Umumiy ko'rsatkichlar, to'xtatish/davom ettirish · ishtirokchilar (qidiruv, rasm, tasdiqlash/shubhali/bekor, Excel) ·
-sovg'alar (rasm bilan, botda ko'rinadi) · botda e'lon yuborish · bot tokeni, saqlash kanali, sanalar, matnlar · jurnal.
+sovg'alar (rasm bilan, botda ko'rinadi) · obuna shartlari (Telegram kanal — tekshiriladi, Instagram, YouTube) · botda e'lon yuborish · bot tokeni, saqlash kanali, sanalar, matnlar · jurnal.
 
 ## Zavod egasi paneli
 

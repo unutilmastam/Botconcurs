@@ -17,6 +17,18 @@ export class TgApi {
   private url(method: string): string { return `${this.base}/bot${this.tokenValue}/${method}`; }
 
   async call<T = unknown>(method: string, params: Record<string, unknown> = {}): Promise<T> {
+    try {
+      return await this.raw<T>(method, params);
+    } catch (e) {
+      // K15: tugma rangi (`style`) tanilmasa — rangsiz qayta yuboriladi (xabar yo'qolmasin)
+      if (e instanceof TgError && e.code === 400 && params.reply_markup && JSON.stringify(params.reply_markup).includes('"style"')) {
+        return this.raw<T>(method, { ...params, reply_markup: JSON.parse(JSON.stringify(params.reply_markup, (k, v: unknown) => (k === 'style' ? undefined : v))) as unknown });
+      }
+      throw e;
+    }
+  }
+
+  private async raw<T>(method: string, params: Record<string, unknown>): Promise<T> {
     const res = await fetch(this.url(method), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

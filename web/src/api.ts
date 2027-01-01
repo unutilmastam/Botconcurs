@@ -1,7 +1,7 @@
 import { initData } from './tg';
 
 export type AppState =
-  | { status: 'not_registered' | 'closed' | 'paused' | 'banned'; title: string; message?: string }
+  | { status: 'not_registered' | 'closed' | 'paused' | 'banned' | 'subscribe'; title: string; message?: string }
   | { status: 'ready'; title: string; name: string }
   | { status: 'participant'; title: string; name: string; code: string; createdAt: string; cancelled: boolean };
 
@@ -44,6 +44,7 @@ export const ERRORS: Record<string, string> = {
   paused: "Konkurs vaqtincha to'xtatilgan.",
   not_registered: "Avval botda ro'yxatdan o'ting.",
   banned: 'Kechirasiz, siz konkursda qatnasha olmaysiz.',
+  subscribe: "Avval botdagi sahifalarga obuna bo'ling va «Obuna bo'ldim» tugmasini bosing.",
   server: "Xatolik yuz berdi. Qayta urinib ko'ring.",
 };
 export const errText = (e: unknown): string => {

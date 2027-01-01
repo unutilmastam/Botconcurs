@@ -29,6 +29,12 @@ export const publicSettingsSchema = z.object({
   aiMinConfidence: z.number().min(0.3).max(0.95),
   aiHint: z.string().max(600),
   notBarffText: z.string().min(2).max(500),
+  /** K15: obuna shartlari. Telegram — @kanal (bot kanalga admin qilinsa, obuna tekshiriladi). */
+  subTelegram: z.string().regex(/^@[A-Za-z0-9_]{5,32}$/).nullable(),
+  /** Instagram / YouTube — havola (tekshirib bo'lmaydi: mijoz «Obuna bo'ldim» ni bosadi). */
+  subInstagram: z.string().url().max(255).regex(/^https:\/\/(www\.)?instagram\.com\//).nullable(),
+  subYoutube: z.string().url().max(255).regex(/^https:\/\/((www|m)\.)?(youtube\.com|youtu\.be)\//).nullable(),
+  subText: z.string().min(2).max(1500),
 });
 export type PublicSettings = z.infer<typeof publicSettingsSchema>;
 
@@ -56,6 +62,10 @@ export const DEFAULTS: PublicSettings = {
   aiMinConfidence: 0.6,
   aiHint: '',
   notBarffText: "Rasmda BARFF mahsuloti topilmadi. Faqat BARFF mahsulotini rasmga oling: shisha va yorliq aniq ko'rinsin.",
+  subTelegram: null,
+  subInstagram: null,
+  subYoutube: null,
+  subText: "Konkursda qatnashish uchun quyidagi sahifalarimizga obuna bo'ling, so'ng «Obuna bo'ldim» tugmasini bosing.",
 };
 
 export type BotSecrets = { botToken: string | null; botUsername: string | null; webhookSecret: string; aiKey: string | null };

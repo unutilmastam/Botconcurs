@@ -4,6 +4,8 @@ import { one, run } from './db.js';
 export type UserRow = {
   id: number; tg_id: number; username: string | null; first_name: string | null; last_name: string | null;
   full_name: string | null; phone: string | null; state: string; registered_at: Date | null; banned: number; bot_blocked: number;
+  /** K15: obuna shartlarini tasdiqlagan vaqt. */
+  subs_ok_at?: Date | null;
 };
 export type ParticipantRow = { id: number; user_id: number; seq: number; code: string; status: 'active' | 'suspicious' | 'cancelled'; created_at: Date; note: string | null };
 

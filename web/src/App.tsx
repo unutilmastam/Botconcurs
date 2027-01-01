@@ -36,6 +36,7 @@ export function App() {
       ? { k: 'info', title: 'Ishtirok bekor qilingan', msg: `Raqam: ${s.code}. Batafsil ma'lumot botda.` }
       : { k: 'done', code: s.code, url: null, at: s.createdAt });
     else if (s.status === 'not_registered') setView({ k: 'info', title: "Avval ro'yxatdan o'ting", msg: "Botga qayting va «Konkursda qatnashish» tugmasini bosib, ism va telefon raqamingizni yuboring." });
+    else if (s.status === 'subscribe') setView({ k: 'info', title: "Avval obuna bo'ling", msg: `${s.message ?? ''} Botga qayting va «Obuna bo'ldim» tugmasini bosing.`.trim() });
     else setView({ k: 'info', title: s.status === 'banned' ? 'Qatnashib bo‘lmaydi' : 'Konkurs faol emas', msg: s.message ?? errText(new ApiError(0, s.status)) });
   };
 
@@ -67,7 +68,7 @@ export function App() {
     return token.current.t;
   };
   const stateErr = (e: unknown) =>
-    e instanceof ApiError && ['already', 'closed', 'paused', 'not_registered', 'banned'].includes(e.code);
+    e instanceof ApiError && ['already', 'closed', 'paused', 'not_registered', 'banned', 'subscribe'].includes(e.code);
 
   /** "Tekshirish": skaner animatsiyasi kamida MIN_SCAN_MS davom etadi. */
   const check = async () => {

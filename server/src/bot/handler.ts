@@ -8,7 +8,9 @@ import type { TgApi } from '../telegram/api.js';
 import type { TgFrom, UserRow } from '../users.js';
 import { participantOf, setState, upsertUser } from '../users.js';
 import { sendPrizes } from '../prizes.js';
-import { BTN, T } from './texts.js';
+import type { PublicSettings } from '../settings.js';
+import { markSubs, subsButtons, subsConfigured, subsOk, tgMember } from '../subs.js';
+import { BTN, T, isBtn } from './texts.js';
 
 type Msg = {
   message_id: number;
@@ -23,22 +25,31 @@ export type Update = {
   my_chat_member?: { chat: { id: number; type: string; title?: string }; from: TgFrom; new_chat_member: { status: string } };
 };
 
+/** K15: katta (resize_keyboard yo'q — tugmalar baland), rangli, belgili asosiy menyu. */
 export function mainKeyboard() {
   return {
-    keyboard: [[{ text: BTN.join }], [{ text: BTN.prizes }], [{ text: BTN.profile }, { text: BTN.mine }], [{ text: BTN.rules }, { text: BTN.help }]],
-    resize_keyboard: true,
+    keyboard: [
+      [{ text: BTN.join, style: 'success' }],
+      [{ text: BTN.prizes, style: 'primary' }],
+      [{ text: BTN.profile }, { text: BTN.mine }],
+      [{ text: BTN.rules }, { text: BTN.help }],
+    ],
     is_persistent: true,
   };
 }
 const phoneKeyboard = () => ({
-  keyboard: [[{ text: BTN.sendPhone, request_contact: true }], [{ text: BTN.cancel }]],
+  keyboard: [[{ text: BTN.sendPhone, request_contact: true, style: 'success' }], [{ text: BTN.cancel, style: 'danger' }]],
   resize_keyboard: true,
   one_time_keyboard: false,
 });
-const nameKeyboard = () => ({ keyboard: [[{ text: BTN.cancel }]], resize_keyboard: true });
+const nameKeyboard = () => ({ keyboard: [[{ text: BTN.cancel, style: 'danger' }]], resize_keyboard: true });
+const subsKeyboard = () => ({
+  keyboard: [[{ text: BTN.subscribed, style: 'success' }], [{ text: BTN.cancel, style: 'danger' }]],
+  resize_keyboard: true,
+});
 
 export function cameraButton(ctx: Ctx) {
-  return { inline_keyboard: [[{ text: BTN.camera, web_app: { url: `${ctx.cfg.PUBLIC_URL}/app/` } }]] };
+  return { inline_keyboard: [[{ text: BTN.camera, style: 'success', web_app: { url: `${ctx.cfg.PUBLIC_URL}/app/` } }]] };
 }
 
 /** Bitta Telegram yangilanishini qayta ishlaydi. */
@@ -82,21 +93,29 @@ export async function handleUpdate(ctx: Ctx, tg: TgApi, u: Update): Promise<void
     await sendPrizes(ctx, tg, m.chat.id, T.prizesHeader).catch(() => undefined);
     return;
   }
-  if (text === BTN.cancel) {
+  if (isBtn(text, 'cancel')) {
     await setState(ctx.db, user.id, user.registered_at ? 'registered' : 'new');
     await send(T.cancelled, mainKeyboard());
     return;
   }
-  if (text === BTN.prizes || text === '/prizes') {
+  if (isBtn(text, 'prizes') || text === '/prizes') {
     const shown = await sendPrizes(ctx, tg, m.chat.id, T.prizesHeader, mainKeyboard()).catch(() => false);
     if (!shown) await send(T.noPrizes, mainKeyboard());
     return;
   }
-  if (text === BTN.rules || text === '/rules') { await send(s.rulesText, mainKeyboard()); return; }
-  if (text === BTN.help || text === '/help') { await send(s.helpText, mainKeyboard()); return; }
-  if (text === BTN.profile) { await showProfile(ctx, user, send); return; }
-  if (text === BTN.mine) { await showMine(ctx, user, send); return; }
-  if (text === BTN.join || text === '/join') { await join(ctx, user, send); return; }
+  if (isBtn(text, 'rules') || text === '/rules') { await send(s.rulesText, mainKeyboard()); return; }
+  if (isBtn(text, 'help') || text === '/help') { await send(s.helpText, mainKeyboard()); return; }
+  if (isBtn(text, 'profile')) { await showProfile(ctx, user, send); return; }
+  if (isBtn(text, 'mine')) { await showMine(ctx, user, send); return; }
+  if (isBtn(text, 'join') || text === '/join') { await join(ctx, user, send); return; }
+  if (isBtn(text, 'subscribed')) {
+    if (!subsConfigured(s)) { await join(ctx, user, send); return; }
+    if ((await tgMember(ctx, s, user.tg_id, true)) === false) { await send(T.notInChannel(s.subTelegram ?? ''), subsButtons(s)); return; }
+    await markSubs(ctx, user.id);
+    await send(T.subsThanks, mainKeyboard());
+    await join(ctx, { ...user, subs_ok_at: new Date() }, send);
+    return;
+  }
 
   if (user.state === 'await_name') {
     const name = cleanName(text);
@@ -128,9 +147,16 @@ async function join(ctx: Ctx, user: UserRow, send: Send): Promise<void> {
   const s = await ctx.settings.get();
   const st = contestOpen(s);
   if (st !== 'open') { await send(st === 'paused' ? s.pausedText : s.closedText, mainKeyboard()); return; }
+  // K15: obuna shartlari (Telegram kanal — tekshiriladi; Instagram/YouTube — tasdiqlash)
+  if (!(await subsOk(ctx, s, user))) { await askSubs(s, send); return; }
   if (user.registered_at && user.phone) { await send(T.takePhoto, cameraButton(ctx)); return; }
   await setState(ctx.db, user.id, 'await_name');
   await send(T.askName, nameKeyboard());
+}
+
+async function askSubs(s: PublicSettings, send: Send): Promise<void> {
+  await send(s.subText, subsButtons(s));
+  await send(T.subsHint, subsKeyboard());
 }
 
 async function showProfile(ctx: Ctx, user: UserRow, send: Send): Promise<void> {

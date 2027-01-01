@@ -1,5 +1,6 @@
 /** Bot matnlari (o'zbekcha). Admin o'zgartiradiganlari — sozlamalarda (settings.ts). */
-export const BTN = {
+/** Tugma yozuvlari (eski klaviaturadan kelgan matn ham tanilsin). */
+const LABEL = {
   join: 'Konkursda qatnashish',
   profile: 'Mening profilim',
   mine: 'Ishtirokim',
@@ -9,9 +10,31 @@ export const BTN = {
   cancel: 'Bekor qilish',
   camera: 'Rasmga olish',
   prizes: "Sovg'alar",
+  subscribed: "Obuna bo'ldim",
 } as const;
+/** K15: tugmalar belgili (Telegram tugmasida faqat emoji ko'rinadi) va rangli (`style`). */
+const ICON: Record<keyof typeof LABEL, string> = {
+  join: '🎁',
+  profile: '👤',
+  mine: '🎫',
+  rules: '📋',
+  help: '💬',
+  sendPhone: '📱',
+  cancel: '✖️',
+  camera: '📸',
+  prizes: '🏆',
+  subscribed: '✅',
+};
+export type BtnKey = keyof typeof LABEL;
+export const BTN = Object.fromEntries(
+  (Object.keys(LABEL) as BtnKey[]).map((k) => [k, `${ICON[k]} ${LABEL[k]}`]),
+) as Record<BtnKey, string>;
+export const isBtn = (text: string, k: BtnKey): boolean => text === BTN[k] || text === LABEL[k];
 
 export const T = {
+  subsHint: "Obuna bo'lgach, pastdagi «✅ Obuna bo'ldim» tugmasini bosing.",
+  notInChannel: (ch: string) => `Siz hali ${ch} kanaliga obuna bo'lmagansiz. Avval obuna bo'ling, so'ng yana «✅ Obuna bo'ldim» ni bosing.`,
+  subsThanks: "Rahmat! Obuna shartlari bajarildi ✅",
   askName: '<b>1 / 2</b>\nIsm va familiyangizni yozing:',
   badName: "Ism va familiyani to'g'ri yozing (masalan: Aziz Karimov).",
   askPhone: "<b>2 / 2</b>\nTelefon raqamingizni yuboring — pastdagi <b>«Raqamni yuborish»</b> tugmasini bosing.",
