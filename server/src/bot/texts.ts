@@ -11,6 +11,7 @@ const LABEL = {
   camera: 'Rasmga olish',
   prizes: "Sovg'alar",
   subscribed: "Obuna bo'ldim",
+  socials: 'Sahifalarimiz',
 } as const;
 /** K15: tugmalar belgili (Telegram tugmasida faqat emoji ko'rinadi) va rangli (`style`). */
 const ICON: Record<keyof typeof LABEL, string> = {
@@ -24,6 +25,7 @@ const ICON: Record<keyof typeof LABEL, string> = {
   camera: '📸',
   prizes: '🏆',
   subscribed: '✅',
+  socials: '📣',
 };
 export type BtnKey = keyof typeof LABEL;
 export const BTN = Object.fromEntries(
@@ -34,6 +36,8 @@ export const isBtn = (text: string, k: BtnKey): boolean => text === BTN[k] || te
 export const T = {
   subsHint: "Hammasiga obuna bo'lgach, pastdagi «✅ Obuna bo'ldim» tugmasini bosing — shaxsiy raqamli chiptangiz darhol keladi.",
   notInChannel: (ch: string) => `Siz hali ${ch} kanaliga obuna bo'lmagansiz. Avval obuna bo'ling, so'ng yana «✅ Obuna bo'ldim» ni bosing.`,
+  socials: "📣 <b>BARFF sahifalari</b>\n\nBizni kuzatib boring — yangiliklar va sovg'alar shu yerda:",
+  noSocials: "Sahifalarimiz tez orada qo'shiladi.",
   subsThanks: "Rahmat! Obuna shartlari bajarildi ✅",
   ticketSoon: "Rahmat! Chiptangiz tayyorlanmoqda — bir necha soniyada shu yerga keladi 🎫",
   subsForTicket: "🎫 <b>Rasmingiz qabul qilindi!</b>",

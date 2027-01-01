@@ -351,6 +351,13 @@ describe('K15/K17: obuna shartlari, chipta, rangli tugmalar', () => {
     const kb = typeof menu.body.reply_markup === 'string' ? menu.body.reply_markup : JSON.stringify(menu.body.reply_markup);
     expect(kb).toContain('"style":"success"');
     expect(kb).toContain('🎁 Konkursda qatnashish');
+    expect(kb).toContain('📣 Sahifalarimiz');
+    // /start — sahifalar tugmalari ham
+    expect(JSON.stringify(toU2().map((c) => c.body))).toContain('https://instagram.com/barff');
+    tgCalls = [];
+    await say({ text: '📣 Sahifalarimiz' });
+    expect(lastText()).toContain('BARFF sahifalari');
+    expect(JSON.stringify(toU2().at(-1)?.body.reply_markup)).toContain('https://youtube.com/@barff');
     // obuna endi rasmdan keyin — avval ism va telefon
     await say({ text: '🎁 Konkursda qatnashish' });
     expect(lastText()).toContain('Ism va familiyangizni');

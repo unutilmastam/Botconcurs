@@ -30,7 +30,7 @@ export function mainKeyboard() {
   return {
     keyboard: [
       [{ text: BTN.join, style: 'success' }],
-      [{ text: BTN.prizes, style: 'primary' }],
+      [{ text: BTN.prizes, style: 'primary' }, { text: BTN.socials, style: 'primary' }],
       [{ text: BTN.profile }, { text: BTN.mine }],
       [{ text: BTN.rules }, { text: BTN.help }],
     ],
@@ -91,6 +91,8 @@ export async function handleUpdate(ctx: Ctx, tg: TgApi, u: Update): Promise<void
     } else await send(welcome, mainKeyboard());
     // K14: botga kirgan har bir mijoz sovg'alarni ko'radi
     await sendPrizes(ctx, tg, m.chat.id, T.prizesHeader).catch(() => undefined);
+    // B123/K18: sahifalarimiz — Telegram, Instagram, YouTube tugmalari
+    if (subsConfigured(s)) await send(T.socials, subsButtons(s)).catch(() => undefined);
     return;
   }
   if (isBtn(text, 'cancel')) {
@@ -108,6 +110,10 @@ export async function handleUpdate(ctx: Ctx, tg: TgApi, u: Update): Promise<void
   if (isBtn(text, 'profile')) { await showProfile(ctx, user, send); return; }
   if (isBtn(text, 'mine')) { await showMine(ctx, user, send); return; }
   if (isBtn(text, 'join') || text === '/join') { await join(ctx, user, send); return; }
+  if (isBtn(text, 'socials') || text === '/socials') {
+    await send(subsConfigured(s) ? T.socials : T.noSocials, subsConfigured(s) ? subsButtons(s) : mainKeyboard());
+    return;
+  }
   if (isBtn(text, 'subscribed')) {
     // K17: obuna — rasm yuborilgandan keyin; tasdiqlansa chipta beriladi
     if (subsConfigured(s) && (await tgMember(ctx, s, user.tg_id, true)) === false) {

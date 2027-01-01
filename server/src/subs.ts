@@ -44,10 +44,10 @@ export async function markSubs(ctx: Ctx, userId: number): Promise<void> {
 
 /** Havola tugmalari (callback kerak emas — webhook sozlamasi o'zgarmaydi). */
 export function subsButtons(s: PublicSettings) {
-  const rows: { text: string; url: string }[][] = [];
-  if (s.subTelegram) rows.push([{ text: 'Telegram kanal', url: `https://t.me/${s.subTelegram.slice(1)}` }]);
-  if (s.subInstagram) rows.push([{ text: 'Instagram', url: s.subInstagram }]);
-  if (s.subYoutube) rows.push([{ text: 'YouTube', url: s.subYoutube }]);
+  const rows: { text: string; url: string; style?: 'primary' | 'danger' | 'success' }[][] = [];
+  if (s.subTelegram) rows.push([{ text: '✈️ Telegram kanal', url: `https://t.me/${s.subTelegram.slice(1)}`, style: 'primary' }]);
+  if (s.subInstagram) rows.push([{ text: '📸 Instagram', url: s.subInstagram, style: 'success' }]);
+  if (s.subYoutube) rows.push([{ text: '▶️ YouTube', url: s.subYoutube, style: 'danger' }]);
   return { inline_keyboard: rows };
 }
 
