@@ -7,6 +7,7 @@ import { contestOpen } from '../settings.js';
 import type { TgApi } from '../telegram/api.js';
 import type { TgFrom, UserRow } from '../users.js';
 import { participantOf, setState, upsertUser } from '../users.js';
+import { sendPrizes } from '../prizes.js';
 import { BTN, T } from './texts.js';
 
 type Msg = {
@@ -24,7 +25,7 @@ export type Update = {
 
 export function mainKeyboard() {
   return {
-    keyboard: [[{ text: BTN.join }], [{ text: BTN.profile }, { text: BTN.mine }], [{ text: BTN.rules }, { text: BTN.help }]],
+    keyboard: [[{ text: BTN.join }], [{ text: BTN.prizes }], [{ text: BTN.profile }, { text: BTN.mine }], [{ text: BTN.rules }, { text: BTN.help }]],
     resize_keyboard: true,
     is_persistent: true,
   };
@@ -77,11 +78,18 @@ export async function handleUpdate(ctx: Ctx, tg: TgApi, u: Update): Promise<void
       await tg.call('sendPhoto', { chat_id: m.chat.id, photo: s.bannerFileId, caption: welcome.slice(0, 1024), parse_mode: 'HTML', reply_markup: mainKeyboard() })
         .catch(() => send(welcome, mainKeyboard()));
     } else await send(welcome, mainKeyboard());
+    // K14: botga kirgan har bir mijoz sovg'alarni ko'radi
+    await sendPrizes(ctx, tg, m.chat.id, T.prizesHeader).catch(() => undefined);
     return;
   }
   if (text === BTN.cancel) {
     await setState(ctx.db, user.id, user.registered_at ? 'registered' : 'new');
     await send(T.cancelled, mainKeyboard());
+    return;
+  }
+  if (text === BTN.prizes || text === '/prizes') {
+    const shown = await sendPrizes(ctx, tg, m.chat.id, T.prizesHeader, mainKeyboard()).catch(() => false);
+    if (!shown) await send(T.noPrizes, mainKeyboard());
     return;
   }
   if (text === BTN.rules || text === '/rules') { await send(s.rulesText, mainKeyboard()); return; }

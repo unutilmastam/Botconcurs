@@ -15,3 +15,5 @@ export const IScreen = (p: P) => <S {...p}><rect x="3" y="4" width="18" height="
 export const ICamera = (p: P) => <S {...p}><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z" /><circle cx="12" cy="13" r="3.5" /></S>;
 export const IAlert = (p: P) => <S {...p}><circle cx="12" cy="12" r="9" /><path d="M12 7v6M12 16.5h.01" /></S>;
 export const IClose = (p: P) => <S {...p}><path d="M6 6l12 12M18 6 6 18" /></S>;
+export const IScan = (p: P) => <S {...p}><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2" /><path d="M7 12h10" /></S>;
+export const ISpark = (p: P) => <S {...p}><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" /></S>;

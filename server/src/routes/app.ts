@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Ctx } from '../context.js';
-import { appState, issueCaptureToken, submitPhoto } from '../participation.js';
+import { appState, checkPhoto, issueCaptureToken, submitPhoto } from '../participation.js';
 import { MAX_UPLOAD_BYTES } from '../image/process.js';
 import { validateInitData } from '../telegram/initdata.js';
 import { upsertUser } from '../users.js';
@@ -39,6 +39,20 @@ export function appRoutes(app: FastifyInstance, ctx: Ctx): void {
     const t = await issueCaptureToken(ctx, u);
     if (!t) return reply.code(429).send({ error: 'too_many' });
     return { token: t };
+  });
+
+  /** K14: yuborishdan oldin tekshirish ("Surat tekshirilmoqda"). Ro'yxatga olmaydi. */
+  app.post('/api/app/check', { bodyLimit: MAX_UPLOAD_BYTES }, async (req, reply) => {
+    if (!perIpUpload.take(req.ip)) return reply.code(429).send({ error: 'too_many' });
+    const u = await auth(req);
+    if (u === 'limited') return reply.code(429).send({ error: 'too_many' });
+    if (!u) return reply.code(401).send({ error: 'auth' });
+    if (!Buffer.isBuffer(req.body)) return reply.code(415).send({ error: 'bad_type' });
+    const tok = req.headers['x-capture-token'];
+    const r = await checkPhoto(ctx, u, typeof tok === 'string' ? tok : '', req.body);
+    if (r.ok) return { ok: true };
+    const status = r.error === 'already' ? 409 : r.error === 'too_many' ? 429 : r.error === 'token' ? 403 : 422;
+    return reply.code(status).send({ error: r.error, code: r.code, message: r.message });
   });
 
   app.post('/api/app/photo', { bodyLimit: MAX_UPLOAD_BYTES }, async (req, reply) => {

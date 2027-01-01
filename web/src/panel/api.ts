@@ -1,5 +1,5 @@
 /** Zavod paneli API (cookie sessiya, `/panel/api`). */
-export type Perms = { moderate: boolean; export: boolean; draw: boolean; broadcast: boolean };
+export type Perms = { moderate: boolean; export: boolean; broadcast: boolean };
 export type Me = { name: string; login: string; perms: Perms; title: string };
 export type Status = {
   contest: 'open' | 'before' | 'after' | 'paused'; title: string;
@@ -11,7 +11,6 @@ export type Participant = {
   id: number; code: string; status: PStatus; screenScore: number | null; note: string | null; createdAt: string;
   username: string | null; name: string; phone: string; photoId: number | null; photoStatus: string | null;
 };
-export type Draw = { id: number; title: string; poolSize: number; createdAt: string; actor: string | null; winners: { place: number; code: string; name: string; phone: string }[] };
 export type Broadcast = { id: number; text: string; status: string; total: number; sent: number; failed: number; createdAt: string };
 
 export class ApiError extends Error {
@@ -47,8 +46,6 @@ export const api = {
   participants: (q: string, status: string, page: number) =>
     req<{ total: number; page: number; size: number; items: Participant[] }>(`/participants?${new URLSearchParams({ q, status, page: String(page), size: '30' })}`),
   setStatus: (id: number, status: PStatus, note: string, notify: boolean) => req<{ ok: true }>(`/participants/${id}/status`, { method: 'POST', json: { status, note, notify } }),
-  draws: () => req<{ items: Draw[] }>('/draws'),
-  runDraw: (title: string, count: number, includeSuspicious: boolean) => req<{ winners: Draw['winners']; poolSize: number }>('/draws', { method: 'POST', json: { title, count, includeSuspicious, excludePrevious: true } }),
   broadcasts: () => req<{ items: Broadcast[] }>('/broadcasts'),
   sendBroadcast: (audience: string, text: string) => req<{ total: number }>('/broadcasts', { method: 'POST', json: { audience, text } }),
 };
@@ -61,7 +58,6 @@ const ERR: Record<string, string> = {
   disabled: "Hisobingiz vaqtincha o'chirilgan. Administrator bilan bog'laning.",
   too_many: "Juda ko'p urinish. 15 daqiqadan keyin qayta urinib ko'ring.",
   forbidden: "Bu amal uchun ruxsat berilmagan.",
-  pool: "G'olib aniqlash uchun ishtirokchilar yetarli emas.",
   running: "Boshqa e'lon hali yuborilmoqda.",
   invalid: "Ma'lumot noto'g'ri to'ldirilgan.",
   server: "Xatolik yuz berdi. Qayta urinib ko'ring.",

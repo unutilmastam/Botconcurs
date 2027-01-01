@@ -146,12 +146,6 @@ button.row:hover{background:#F7FAF8}
 .card form,.card.form{display:grid;gap:12px}
 form.card{display:grid;gap:12px}
 form.card .muted{margin:-6px 0 0}
-.win{list-style:none;display:grid;gap:8px;margin-top:10px}
-.win li{display:grid;grid-template-columns:32px auto 1fr;grid-template-rows:auto auto;column-gap:10px;align-items:center;background:#F6F9F7;border-radius:12px;padding:9px 12px}
-.place{grid-row:span 2;width:32px;height:32px;border-radius:50%;background:linear-gradient(160deg,#FFD66B,#F2A900);color:#5A3B00;font-weight:900;display:grid;place-items:center;font-size:14px}
-.win b{font-size:14px;color:var(--g800)}
-.win span:not(.place){font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.win small{grid-column:2/4;color:var(--mut);font-size:12.5px}
 
 /* holatlar */
 .state{background:#fff;border-radius:var(--r);padding:34px 20px;text-align:center;display:grid;justify-items:center;gap:8px}

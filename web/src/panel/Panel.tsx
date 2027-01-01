@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { api, errText, exportHref, photoSrc, setOnAuthLost, type Broadcast, type Draw, type Me, type PStatus, type Participant, type Status } from './api';
+import { api, errText, exportHref, photoSrc, setOnAuthLost, type Broadcast, type Me, type PStatus, type Participant, type Status } from './api';
 
 /* ---------- SVG ikonkalar ---------- */
 type IP = { size?: number };
@@ -8,7 +8,6 @@ const Svg = ({ size = 20, children }: IP & { children: ReactNode }) => (
 );
 const IChart = (p: IP) => <Svg {...p}><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" /></Svg>;
 const IUsers = (p: IP) => <Svg {...p}><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20a6.5 6.5 0 0 1 13 0" /><path d="M16 4.5a3.5 3.5 0 0 1 0 7M21.5 20a6.5 6.5 0 0 0-4-6" /></Svg>;
-const ITrophy = (p: IP) => <Svg {...p}><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z" /><path d="M7 6H4a3 3 0 0 0 3 4M17 6h3a3 3 0 0 1-3 4" /></Svg>;
 const IMega = (p: IP) => <Svg {...p}><path d="M3 11v2a1 1 0 0 0 1 1h2l5 4V6L6 10H4a1 1 0 0 0-1 1z" /><path d="M15 9a3 3 0 0 1 0 6M18 6a7 7 0 0 1 0 12" /></Svg>;
 const ISearch = (p: IP) => <Svg {...p}><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></Svg>;
 const ILogout = (p: IP) => <Svg {...p}><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l5-5-5-5M15 12H3" /></Svg>;
@@ -271,49 +270,6 @@ function ParticipantSheet({ p, canModerate, onClose, onChanged }: { p: Participa
   );
 }
 
-/* ---------- g'oliblar ---------- */
-function Winners({ me }: { me: Me }) {
-  const { data, error, loading, reload } = useLoad(api.draws, []);
-  const [title, setTitle] = useState('Bosh sovrin');
-  const [count, setCount] = useState(1);
-  const [sus, setSus] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState('');
-  const run = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!window.confirm(`${count} ta g'olib tasodifiy aniqlanadi. Natija o'zgartirilmaydi. Davom etasizmi?`)) return;
-    setBusy(true); setErr('');
-    try { await api.runDraw(title.trim(), count, sus); reload(); } catch (x) { setErr(errText(x)); }
-    setBusy(false);
-  };
-  return (
-    <div className="stack">
-      {me.perms.draw ? (
-        <form className="card" onSubmit={run}>
-          <h3>G'olibni aniqlash</h3>
-          <p className="muted">Tasodifiy (kriptografik) tanlov. Avval yutganlar qayta tanlanmaydi.</p>
-          <label className="fld"><span>Sovrin nomi</span><input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={120} required minLength={2} /></label>
-          <label className="fld"><span>Nechta g'olib</span><input type="number" inputMode="numeric" min={1} max={100} value={count} onChange={(e) => setCount(Math.max(1, Math.min(100, Number(e.target.value) || 1)))} /></label>
-          <label className="tgl"><input type="checkbox" checked={sus} onChange={(e) => setSus(e.target.checked)} /><span className="tgl-ui" /> Shubhalilar ham qatnashsin</label>
-          {err ? <div className="alert" role="alert">{err}</div> : null}
-          <button className="btn pri wide" disabled={busy || title.trim().length < 2}>{busy ? <span className="spin" /> : <ITrophy />} G'olibni aniqlash</button>
-        </form>
-      ) : null}
-      {loading && !data ? <Loading /> : error || !data ? <ErrorBox error={error} retry={reload} /> : data.items.length === 0 ? (
-        <Empty icon={<ITrophy size={26} />} title="Hali g'oliblar aniqlanmagan" />
-      ) : data.items.map((d: Draw) => (
-        <section key={d.id} className="card">
-          <h3>{d.title}</h3>
-          <p className="muted">{fmt(d.createdAt)} · {num(d.poolSize)} ishtirokchidan</p>
-          <ol className="win">
-            {d.winners.map((w) => <li key={w.code}><span className="place">{w.place}</span><b>{w.code}</b><span>{w.name}</span><small>{w.phone}</small></li>)}
-          </ol>
-        </section>
-      ))}
-    </div>
-  );
-}
-
 /* ---------- e'lon ---------- */
 function News() {
   const { data, error, loading, reload } = useLoad(api.broadcasts, []);
@@ -360,7 +316,7 @@ function News() {
 }
 
 /* ---------- asosiy ---------- */
-type Tab = 'overview' | 'people' | 'winners' | 'news';
+type Tab = 'overview' | 'people' | 'news';
 export function Panel() {
   const [me, setMe] = useState<Me | null>(null);
   const [state, setState] = useState<'loading' | 'login' | 'ready' | 'error'>('loading');
@@ -380,7 +336,6 @@ export function Panel() {
   const tabs: { id: Tab; label: string; icon: ReactNode }[] = [
     { id: 'overview', label: 'Umumiy', icon: <IChart /> },
     { id: 'people', label: 'Ishtirokchilar', icon: <IUsers /> },
-    { id: 'winners', label: "G'oliblar", icon: <ITrophy /> },
     ...(me.perms.broadcast ? [{ id: 'news' as const, label: "E'lon", icon: <IMega /> }] : []),
   ];
   const logout = async () => { await api.logout().catch(() => undefined); setMe(null); setState('login'); };
@@ -395,7 +350,7 @@ export function Panel() {
         {tabs.map((t) => <button key={t.id} className={`tab ${tab === t.id ? 'on' : ''}`} aria-current={tab === t.id ? 'page' : undefined} onClick={() => setTab(t.id)}>{t.icon}<span>{t.label}</span></button>)}
       </nav>
       <main className="wrap">
-        {tab === 'overview' ? <Overview /> : tab === 'people' ? <People me={me} /> : tab === 'winners' ? <Winners me={me} /> : <News />}
+        {tab === 'overview' ? <Overview /> : tab === 'people' ? <People me={me} /> : <News />}
       </main>
     </div>
   );

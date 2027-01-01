@@ -41,32 +41,28 @@ export type SubmitResult =
   | { ok: true; code: string; createdAt: string; suspicious: boolean }
   | { ok: false; error: 'not_registered' | 'closed' | 'paused' | 'banned' | 'token' | 'already' | 'screen' | 'not_barff' | 'duplicate' | 'too_many' | ImageError['code']; code?: string; message?: string };
 
-export async function submitPhoto(ctx: Ctx, user: UserRow, captureToken: string, body: Buffer): Promise<SubmitResult> {
-  const st = await appState(ctx, user);
-  if (st.status === 'participant') return { ok: false, error: 'already', code: st.code };
-  if (st.status !== 'ready') return { ok: false, error: st.status };
-  const rej = await one<{ n: number }>(ctx.db, 'SELECT COUNT(*) AS n FROM photo_rejections WHERE user_id = ? AND created_at > UTC_TIMESTAMP(3) - INTERVAL 1 HOUR', [user.id]);
-  if ((rej?.n ?? 0) >= 15) return { ok: false, error: 'too_many' };
+type Inspected = { analyzed: Awaited<ReturnType<typeof analyze>>; score: number; suspicious: boolean; digest: string; ai: ProductVerdict | null; aiUsed: boolean };
+type Fail = Extract<SubmitResult, { ok: false }>;
 
-  // bir martalik kamera ruxsati
-  const used = await run(ctx.db, 'UPDATE capture_tokens SET used_at = UTC_TIMESTAMP(3) WHERE token_hash = ? AND user_id = ? AND used_at IS NULL AND expires_at > UTC_TIMESTAMP(3)',
-    [sha256(captureToken || '-'), user.id]);
-  if (used.affectedRows !== 1) return { ok: false, error: 'token' };
+/** K14: tekshirilgan rasm natijasi (AI qayta chaqirilmasin) — 10 daqiqa, foydalanuvchi + rasm xeshi bo'yicha. */
+const checked = new Map<string, { at: number; ai: ProductVerdict | null; aiUsed: boolean }>();
+const CHECK_TTL = 10 * 60_000;
+const checkKey = (userId: number, digest: string) => `${userId}:${digest}`;
 
+async function reject(ctx: Ctx, userId: number, reason: string, score: number | null): Promise<void> {
+  await run(ctx.db, 'INSERT INTO photo_rejections (user_id, reason, score, created_at) VALUES (?, ?, ?, UTC_TIMESTAMP(3))', [userId, reason, score]);
+}
+
+/** Rasmni tekshiradi (ro'yxatga olmaydi). Rad etilsa — sabab bilan. */
+async function inspect(ctx: Ctx, user: UserRow, body: Buffer): Promise<Inspected | Fail> {
   let analyzed;
   try { analyzed = await analyze(body); } catch (e) {
-    if (e instanceof ImageError) {
-      await run(ctx.db, 'INSERT INTO photo_rejections (user_id, reason, created_at) VALUES (?, ?, UTC_TIMESTAMP(3))', [user.id, e.code]);
-      return { ok: false, error: e.code };
-    }
+    if (e instanceof ImageError) { await reject(ctx, user.id, e.code, null); return { ok: false, error: e.code }; }
     throw e;
   }
   const s = await ctx.settings.get();
   const score = analyzed.score;
-  if (s.screenMode === 'reject' && score >= s.screenRejectAt) {
-    await run(ctx.db, 'INSERT INTO photo_rejections (user_id, reason, score, created_at) VALUES (?, ?, ?, UTC_TIMESTAMP(3))', [user.id, 'screen', score]);
-    return { ok: false, error: 'screen' };
-  }
+  if (s.screenMode === 'reject' && score >= s.screenRejectAt) { await reject(ctx, user.id, 'screen', score); return { ok: false, error: 'screen' }; }
   let suspicious = s.screenMode !== 'off' && score >= s.screenFlagAt;
   const digest = sha256(body);
   if (await one(ctx.db, 'SELECT id FROM photos WHERE sha256 = ?', [digest])) return { ok: false, error: 'duplicate' };
@@ -74,23 +70,70 @@ export async function submitPhoto(ctx: Ctx, user: UserRow, captureToken: string,
   // K9: BARFF mahsuloti bormi (AI). Kalit yo'q yoki o'chirilgan bo'lsa — o'tkaziladi.
   let ai: ProductVerdict | null = null;
   const { aiKey } = await ctx.settings.secrets();
-  if (aiKey && s.aiMode !== 'off') {
-    const small = analyzed.img.clone();
-    const { width: w0, height: h0 } = small.bitmap;
-    if (Math.max(w0, h0) > 1024) { if (w0 >= h0) small.resize({ w: 1024 }); else small.resize({ h: 1024 }); }
-    ai = await checkProduct({ base: ctx.cfg.GEMINI_API_BASE, key: aiKey, model: s.aiModel, hint: s.aiHint, assetsDir: ctx.assetsDir,
-      jpeg: await small.getBuffer('image/jpeg', { quality: 82 }) });
+  const aiUsed = !!aiKey && s.aiMode !== 'off';
+  if (aiKey && aiUsed) {
+    const key = checkKey(user.id, digest);
+    const hit = checked.get(key);
+    if (hit && Date.now() - hit.at < CHECK_TTL && hit.aiUsed) ai = hit.ai;
+    else {
+      const small = analyzed.img.clone();
+      const { width: w0, height: h0 } = small.bitmap;
+      if (Math.max(w0, h0) > 1024) { if (w0 >= h0) small.resize({ w: 1024 }); else small.resize({ h: 1024 }); }
+      ai = await checkProduct({ base: ctx.cfg.GEMINI_API_BASE, key: aiKey, model: s.aiModel, hint: s.aiHint, assetsDir: ctx.assetsDir,
+        jpeg: await small.getBuffer('image/jpeg', { quality: 82 }) });
+    }
     const d = decide(s.aiMode, s.aiMinConfidence, ai);
-    if (d === 'reject_screen') {
-      await run(ctx.db, 'INSERT INTO photo_rejections (user_id, reason, score, created_at) VALUES (?, ?, ?, UTC_TIMESTAMP(3))', [user.id, 'screen', null]);
-      return { ok: false, error: 'screen' };
-    }
-    if (d === 'reject') {
-      await run(ctx.db, 'INSERT INTO photo_rejections (user_id, reason, score, created_at) VALUES (?, ?, ?, UTC_TIMESTAMP(3))', [user.id, 'not_barff', ai ? ai.confidence * 100 : null]);
-      return { ok: false, error: 'not_barff', message: s.notBarffText };
-    }
+    if (d === 'reject_screen') { await reject(ctx, user.id, 'screen', null); return { ok: false, error: 'screen' }; }
+    if (d === 'reject') { await reject(ctx, user.id, 'not_barff', ai ? ai.confidence * 100 : null); return { ok: false, error: 'not_barff', message: s.notBarffText }; }
     if (d === 'flag') suspicious = true;
   }
+  return { analyzed, score, suspicious, digest, ai, aiUsed };
+}
+
+async function guard(ctx: Ctx, user: UserRow): Promise<Fail | null> {
+  const st = await appState(ctx, user);
+  if (st.status === 'participant') return { ok: false, error: 'already', code: st.code };
+  if (st.status !== 'ready') return { ok: false, error: st.status };
+  const rej = await one<{ n: number }>(ctx.db, 'SELECT COUNT(*) AS n FROM photo_rejections WHERE user_id = ? AND created_at > UTC_TIMESTAMP(3) - INTERVAL 1 HOUR', [user.id]);
+  if ((rej?.n ?? 0) >= 15) return { ok: false, error: 'too_many' };
+  return null;
+}
+
+const validToken = async (ctx: Ctx, user: UserRow, captureToken: string) =>
+  !!(await one(ctx.db, 'SELECT token_hash FROM capture_tokens WHERE token_hash = ? AND user_id = ? AND used_at IS NULL AND expires_at > UTC_TIMESTAMP(3)', [sha256(captureToken || '-'), user.id]));
+
+/**
+ * K14: "Tekshirish" — rasm yuborilishidan oldin. Kamera ruxsati ishlatilmaydi (yuborishda ishlatiladi).
+ * O'tsa — natija eslab qolinadi, yuborishda AI qayta chaqirilmaydi.
+ */
+export async function checkPhoto(ctx: Ctx, user: UserRow, captureToken: string, body: Buffer): Promise<{ ok: true; suspicious: boolean } | Fail> {
+  const g = await guard(ctx, user);
+  if (g) return g;
+  if (!(await validToken(ctx, user, captureToken))) return { ok: false, error: 'token' };
+  const r = await inspect(ctx, user, body);
+  if ('ok' in r) return r;
+  const now = Date.now();
+  for (const [k, v] of checked) if (now - v.at > CHECK_TTL) checked.delete(k);
+  if (checked.size > 5000) checked.clear();
+  checked.set(checkKey(user.id, r.digest), { at: now, ai: r.ai, aiUsed: r.aiUsed });
+  return { ok: true, suspicious: r.suspicious };
+}
+
+export async function submitPhoto(ctx: Ctx, user: UserRow, captureToken: string, body: Buffer): Promise<SubmitResult> {
+  const g = await guard(ctx, user);
+  if (g) return g;
+
+  // bir martalik kamera ruxsati
+  const used = await run(ctx.db, 'UPDATE capture_tokens SET used_at = UTC_TIMESTAMP(3) WHERE token_hash = ? AND user_id = ? AND used_at IS NULL AND expires_at > UTC_TIMESTAMP(3)',
+    [sha256(captureToken || '-'), user.id]);
+  if (used.affectedRows !== 1) return { ok: false, error: 'token' };
+
+  const r = await inspect(ctx, user, body);
+  if ('ok' in r) return r;
+  checked.delete(checkKey(user.id, r.digest));
+  const { analyzed, score, suspicious, digest, ai } = r;
+  const { aiKey } = await ctx.settings.secrets();
+  const s = await ctx.settings.get();
   const aiCols = ai ? [ai.screen ? 'screen' : ai.verdict, ai.confidence, (ai.poor ? `Sifatsiz rasm. ${ai.reason}` : ai.reason).slice(0, 200) || null] : aiKey && s.aiMode !== 'off' ? ['error', null, 'AI tekshira olmadi'] : [null, null, null];
 
   // asl rasm (kichraytirilgan) — vaqtincha; belgi va Telegramga saqlash navbatda

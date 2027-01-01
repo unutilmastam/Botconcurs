@@ -21,6 +21,9 @@ async function req<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export const getMe = () => req<AppState>('me');
 export const getCaptureToken = () => req<{ token: string }>('capture-token', { method: 'POST' });
+/** K14: yuborishdan oldin tekshirish (ro'yxatga olmaydi). */
+export const checkPhoto = (blob: Blob, token: string) =>
+  req<{ ok: true }>('check', { method: 'POST', body: blob, headers: { 'content-type': 'image/jpeg', 'x-capture-token': token } });
 export const sendPhoto = (blob: Blob, token: string) =>
   req<{ code: string; createdAt: string }>('photo', { method: 'POST', body: blob, headers: { 'content-type': 'image/jpeg', 'x-capture-token': token } });
 

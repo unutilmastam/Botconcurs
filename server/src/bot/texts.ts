@@ -8,6 +8,7 @@ export const BTN = {
   sendPhone: 'Raqamni yuborish',
   cancel: 'Bekor qilish',
   camera: 'Rasmga olish',
+  prizes: "Sovg'alar",
 } as const;
 
 export const T = {
@@ -25,6 +26,8 @@ export const T = {
   notJoined: "Siz hali konkursda qatnashmagansiz. «Konkursda qatnashish» tugmasini bosing.",
   profile: (name: string, phone: string, status: string) => `<b>Mening profilim</b>\n\nIsm: ${name}\nTelefon: ${phone}\nHolat: ${status}`,
   mine: (code: string, date: string, status: string) => `<b>Ishtirokim</b>\n\nRaqam: <b>${code}</b>\nSana: ${date}\nHolat: ${status}`,
+  prizesHeader: "<b>Konkurs sovg'alari</b>\nQatnashing — bu sovg'alardan biri sizniki bo'lishi mumkin!",
+  noPrizes: "Sovg'alar tez orada e'lon qilinadi.",
   winnerNote: "G'oliblar konkurs oxirida shu botda e'lon qilinadi.",
   accepted: (code: string, extra: string) => `<b>Tabriklaymiz, siz konkurs ishtirokchisiz!</b>\n\nIshtirokchi raqamingiz: <b>${code}</b>\n\n${extra}`,
   banned: "Kechirasiz, siz konkursda qatnasha olmaysiz.",

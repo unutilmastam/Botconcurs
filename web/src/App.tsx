@@ -1,8 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ApiError, errText, getCaptureToken, getMe, sendPhoto, type AppState } from './api';
+import { ApiError, checkPhoto, errText, getCaptureToken, getMe, sendPhoto, type AppState } from './api';
 import { Camera } from './Camera';
-import { IAlert, IArrow, IBox, ICamera, ICheck, IRetake, IScreen } from './icons';
+import { IAlert, IArrow, IBox, ICamera, ICheck, IClose, IRetake, IScan, IScreen, ISpark } from './icons';
 import { closeApp, haptic } from './tg';
+
+/** K14: rasm holati — tekshirilmoqda → o'tdi (yuborish) yoki rad etildi (qayta olish). */
+type Phase = 'idle' | 'checking' | 'passed' | 'rejected' | 'sending';
+
+const STEPS = ['Mahsulot qidirilmoqda', 'Jonli rasm ekanligi tekshirilmoqda', 'Sifat baholanmoqda', 'Yakuniy tekshiruv'];
+const MIN_SCAN_MS = 2400;
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 type View =
   | { k: 'loading' }
@@ -10,7 +17,7 @@ type View =
   | { k: 'info'; title: string; msg: string }
   | { k: 'camera' }
   | { k: 'camerr'; kind: 'denied' | 'nocam' | 'other' }
-  | { k: 'preview'; blob: Blob; url: string; sending: boolean; err?: string }
+  | { k: 'preview'; blob: Blob; url: string; phase: Phase; err?: string }
   | { k: 'done'; code: string; url: string | null; at: string };
 
 const fmt = (iso: string) => {
@@ -47,7 +54,7 @@ export function App() {
     });
   }, [view.k, load]);
 
-  const onShot = useCallback((blob: Blob, url: string) => setView({ k: 'preview', blob, url, sending: false }), []);
+  const onShot = useCallback((blob: Blob, url: string) => setView({ k: 'preview', blob, url, phase: 'idle' }), []);
   const onCamErr = useCallback((kind: 'denied' | 'nocam' | 'other') => setView({ k: 'camerr', kind }), []);
 
   const retake = () => {
@@ -55,22 +62,48 @@ export function App() {
     setView({ k: 'camera' });
   };
 
-  const submit = async () => {
-    if (view.k !== 'preview' || view.sending) return;
+  const freshToken = async () => {
+    if (!token.current || Date.now() - token.current.at > 4 * 60_000) token.current = { t: (await getCaptureToken()).token, at: Date.now() };
+    return token.current.t;
+  };
+  const stateErr = (e: unknown) =>
+    e instanceof ApiError && ['already', 'closed', 'paused', 'not_registered', 'banned'].includes(e.code);
+
+  /** "Tekshirish": skaner animatsiyasi kamida MIN_SCAN_MS davom etadi. */
+  const check = async () => {
+    if (view.k !== 'preview' || view.phase !== 'idle') return;
     const cur = view;
-    setView({ ...cur, sending: true, err: undefined });
+    setView({ ...cur, phase: 'checking', err: undefined });
+    haptic('light');
+    const started = Date.now();
     try {
-      if (!token.current || Date.now() - token.current.at > 4 * 60_000) token.current = { t: (await getCaptureToken()).token, at: Date.now() };
-      const t = token.current.t;
+      await checkPhoto(cur.blob, await freshToken());
+      await wait(Math.max(0, MIN_SCAN_MS - (Date.now() - started)));
+      haptic('success');
+      setView({ ...cur, phase: 'passed', err: undefined });
+    } catch (e) {
+      if (stateErr(e)) { load(); return; }
+      await wait(Math.max(0, MIN_SCAN_MS - (Date.now() - started)));
+      haptic('error');
+      if (e instanceof ApiError && e.code === 'token') token.current = null;
+      setView({ ...cur, phase: 'rejected', err: errText(e) });
+    }
+  };
+
+  const submit = async () => {
+    if (view.k !== 'preview' || view.phase !== 'passed') return;
+    const cur = view;
+    setView({ ...cur, phase: 'sending', err: undefined });
+    try {
+      const t = await freshToken();
       token.current = null;
       const r = await sendPhoto(cur.blob, t);
       haptic('success');
       setView({ k: 'done', code: r.code, url: cur.url, at: r.createdAt });
     } catch (e) {
       haptic('error');
-      if (e instanceof ApiError && e.code === 'already') { load(); return; }
-      if (e instanceof ApiError && ['closed', 'paused', 'not_registered', 'banned'].includes(e.code)) { load(); return; }
-      setView({ ...cur, sending: false, err: errText(e) });
+      if (stateErr(e)) { load(); return; }
+      setView({ ...cur, phase: 'rejected', err: errText(e) });
     }
   };
 
@@ -107,27 +140,7 @@ export function App() {
     case 'camera':
       return <div className="screen black"><Camera onShot={onShot} onError={onCamErr} /></div>;
     case 'preview':
-      return (
-        <div className="screen black">
-          <div className="pvimg"><img src={view.url} alt="Olingan rasm" /></div>
-          <div className="sheet">
-            <div className="grab" />
-            <h4>Rasm tayyor</h4>
-            <p>Mahsulot aniq ko'rinsa, «Yuborish» ni bosing — rasm darhol yuboriladi.</p>
-            <div className="chk">
-              <div><span className="ck g"><IBox size={14} color="var(--g700)" sw={2.6} /></span>BARFF mahsuloti aniq ko'rinsin</div>
-              <div><span className="ck o"><IScreen size={14} color="var(--or)" sw={2.6} /></span>Ekrandan yoki rasm ustidan olinmasin</div>
-            </div>
-            {view.err && <div className="err" role="alert">{view.err}</div>}
-            <div className="btns">
-              <button className="b2 s" onClick={retake} disabled={view.sending}><IRetake size={18} sw={2.4} />Qayta olish</button>
-              <button className="b2 p" onClick={() => void submit()} disabled={view.sending}>
-                {view.sending ? <><span className="spin sm" />Tekshirilmoqda</> : <>Yuborish<IArrow size={18} sw={2.6} /></>}
-              </button>
-            </div>
-          </div>
-        </div>
-      );
+      return <Preview v={view} onCheck={() => void check()} onSend={() => void submit()} onRetake={retake} />;
     case 'done':
       return (
         <div className="screen ok">
@@ -150,4 +163,83 @@ export function App() {
         </div>
       );
   }
+}
+
+/** K14: tekshiruv sahnasi — skaner, zarrachalar; natija: o'tdi (yashil nishon) yoki rad etildi (qizil, sabab). */
+function Preview({ v, onCheck, onSend, onRetake }: { v: Extract<View, { k: 'preview' }>; onCheck: () => void; onSend: () => void; onRetake: () => void }) {
+  const [step, setStep] = useState(0);
+  const scanning = v.phase === 'checking';
+  useEffect(() => {
+    if (!scanning) { setStep(0); return; }
+    const t = setInterval(() => setStep((s) => Math.min(s + 1, STEPS.length - 1)), MIN_SCAN_MS / STEPS.length);
+    return () => clearInterval(t);
+  }, [scanning]);
+  const fx = v.phase === 'passed' || v.phase === 'sending' ? 'pass' : v.phase === 'rejected' ? 'fail' : scanning ? 'scan' : '';
+  return (
+    <div className="screen black">
+      <div className={`pvimg ${fx}`}>
+        <img src={v.url} alt="Olingan rasm" />
+        {scanning && (
+          <div className="scan" aria-hidden>
+            <div className="scan-grid" />
+            <div className="scan-line" />
+            <div className="scan-frame"><i /><i /><i /><i /></div>
+            {Array.from({ length: 14 }, (_, i) => <span key={i} className="pt" style={{ left: `${(i * 37) % 100}%`, animationDelay: `${(i % 7) * 0.22}s` }} />)}
+            <div className="scan-orb"><span className="ring r1" /><span className="ring r2" /><IScan size={30} color="#fff" sw={2.2} /></div>
+          </div>
+        )}
+        {fx === 'pass' && (
+          <div className="verdict ok" aria-hidden>
+            <span className="ripple" /><span className="ripple d2" />
+            {Array.from({ length: 10 }, (_, i) => <span key={i} className="spark" style={{ transform: `rotate(${i * 36}deg) translateY(-78px)`, animationDelay: `${0.15 + (i % 5) * 0.05}s` }}><ISpark size={18} color="#FFD43B" sw={0} /></span>)}
+            <span className="badge"><ICheck size={46} color="#fff" sw={3.2} /></span>
+            <span className="stamp">TEKSHIRUVDAN O‘TDI</span>
+          </div>
+        )}
+        {fx === 'fail' && (
+          <div className="verdict no" aria-hidden>
+            <span className="ripple" />
+            <span className="badge"><IClose size={44} color="#fff" sw={3.4} /></span>
+            <span className="stamp">RAD ETILDI</span>
+          </div>
+        )}
+      </div>
+      <div className="sheet" aria-live="polite">
+        <div className="grab" />
+        {v.phase === 'idle' && <>
+          <h4>Rasm tayyor</h4>
+          <p>Mahsulot aniq ko'rinsa, «Tekshirish» ni bosing.</p>
+          <div className="chk">
+            <div><span className="ck g"><IBox size={14} color="var(--g700)" sw={2.6} /></span>BARFF mahsuloti aniq ko'rinsin</div>
+            <div><span className="ck o"><IScreen size={14} color="var(--or)" sw={2.6} /></span>Ekrandan yoki rasm ustidan olinmasin</div>
+          </div>
+          <div className="btns">
+            <button className="b2 s" onClick={onRetake}><IRetake size={18} sw={2.4} />Qayta olish</button>
+            <button className="b2 p" onClick={onCheck}><IScan size={18} sw={2.6} />Tekshirish</button>
+          </div>
+        </>}
+        {scanning && <>
+          <h4 className="shim">Surat tekshirilmoqda…</h4>
+          <p key={step} className="stepx">{STEPS[step]}</p>
+          <div className="bar"><span style={{ width: `${((step + 1) / STEPS.length) * 100}%` }} /></div>
+        </>}
+        {(v.phase === 'passed' || v.phase === 'sending') && <>
+          <h4 className="okt">Ajoyib! Surat tekshiruvdan o'tdi</h4>
+          <p>Endi «Yuborish» ni bosing — ishtirokchi raqamingiz darhol beriladi.</p>
+          <div className="btns one">
+            <button className="b2 p glow" onClick={onSend} disabled={v.phase === 'sending'}>
+              {v.phase === 'sending' ? <><span className="spin sm" />Yuborilmoqda</> : <>Yuborish<IArrow size={18} sw={2.6} /></>}
+            </button>
+          </div>
+        </>}
+        {v.phase === 'rejected' && <>
+          <h4 className="not">Surat rad etildi</h4>
+          <div className="err" role="alert"><b>Sabab:</b> {v.err}</div>
+          <div className="btns one">
+            <button className="b2 p" onClick={onRetake}><IRetake size={18} sw={2.4} />Qayta rasmga olish</button>
+          </div>
+        </>}
+      </div>
+    </div>
+  );
 }

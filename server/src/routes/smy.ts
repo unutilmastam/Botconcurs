@@ -1,4 +1,3 @@
-import { randomInt } from 'node:crypto';
 import { readFile, unlink } from 'node:fs/promises';
 import type { FastifyInstance, FastifyReply, FastifyRequest, RouteShorthandOptions } from 'fastify';
 import bcrypt from 'bcryptjs';
@@ -15,6 +14,7 @@ import { checkProduct, DEFAULT_AI_MODEL } from '../image/product.js';
 import { contestOpen, publicSettingsSchema } from '../settings.js';
 import { TgApi, TgError } from '../telegram/api.js';
 import { audienceSql } from '../worker.js';
+import { prizeRoutes } from '../prizes.js';
 
 /**
  * SMY Control "Konkurs" oynasi uchun boshqaruv API (`/smy/v1/*`). Foydalanuvchi sessiyasi yo'q:
@@ -62,7 +62,7 @@ const n = (v: unknown): number => Number(v ?? 0);
 const bad = (reply: FastifyReply, error: string, status = 400) => reply.code(status).send({ error });
 
 /** Panel ruxsatlari: SMY Control har bir hisob uchun yoqadi/o'chiradi. Ko'rish — doim bor. */
-export const PERMS = ['moderate', 'export', 'draw', 'broadcast'] as const;
+export const PERMS = ['moderate', 'export', 'broadcast'] as const;
 export type Perm = 'view' | (typeof PERMS)[number];
 export type Need = (perm: Perm) => RouteShorthandOptions;
 
@@ -193,6 +193,9 @@ export function register(r: FastifyInstance, ctx: Ctx, need: Need, full: boolean
 }
 
 function smyOnly(r: FastifyInstance, ctx: Ctx): void {
+  // K14: sovg'alar (rasm bilan)
+  prizeRoutes(r, ctx);
+
   // --- sozlamalar ---
   r.get('/settings', async () => {
     const sec = await ctx.settings.secrets();
@@ -285,7 +288,7 @@ function smyOnly(r: FastifyInstance, ctx: Ctx): void {
         allowed_updates: ['message', 'my_chat_member'], drop_pending_updates: false,
       });
     } catch (e) { return reply.code(502).send({ error: 'webhook', detail: e instanceof TgError ? e.description : 'xato' }); }
-    await api.call('setMyCommands', { commands: [{ command: 'start', description: 'Boshlash' }, { command: 'rules', description: 'Qoidalar' }, { command: 'help', description: 'Yordam' }] }).catch(() => undefined);
+    await api.call('setMyCommands', { commands: [{ command: 'start', description: 'Boshlash' }, { command: 'prizes', description: "Sovg'alar" }, { command: 'rules', description: 'Qoidalar' }, { command: 'help', description: 'Yordam' }] }).catch(() => undefined);
     await api.call('setChatMenuButton', { menu_button: { type: 'commands' } }).catch(() => undefined);
     await ctx.settings.setBot(b.data.token, me.username ?? null);
     await audit(ctx, req.smyActor ?? null, 'bot.connect', me.username ?? null);
@@ -358,36 +361,6 @@ function registerRest(r: FastifyInstance, ctx: Ctx, need: Need, full: boolean): 
     return { ok: true };
   });
 
-  // --- g'oliblarni aniqlash (tasodifiy, kriptografik) ---
-  r.get('/draws', need('view'), async () => ({ items: (await all(ctx.db, 'SELECT id, actor, title, winners_count, pool_size, include_suspicious, result, created_at FROM draws ORDER BY id DESC LIMIT 20')).map((x) => ({
-    id: n(x.id), actor: x.actor, title: x.title, winnersCount: n(x.winners_count), poolSize: n(x.pool_size), includeSuspicious: !!x.include_suspicious,
-    winners: typeof x.result === 'string' ? JSON.parse(x.result) : x.result, createdAt: x.created_at,
-  })) }));
-  r.post('/draws', need('draw'), async (req, reply) => {
-    const b = z.object({ title: z.string().trim().min(2).max(120), count: z.number().int().min(1).max(100), includeSuspicious: z.boolean().default(false), excludePrevious: z.boolean().default(true) }).safeParse(req.body);
-    if (!b.success) return bad(reply, 'invalid');
-    const statuses = b.data.includeSuspicious ? ['active', 'suspicious'] : ['active'];
-    let pool = await all<{ id: number; code: string; full_name: string; phone: string; username: string | null }>(ctx.db,
-      `SELECT p.id, p.code, u.full_name, u.phone, u.username FROM participants p JOIN users u ON u.id = p.user_id
-       WHERE p.status IN (?) AND u.banned = 0 ORDER BY p.seq`, [statuses]);
-    if (b.data.excludePrevious) {
-      const prev = new Set<string>();
-      for (const d of await all<{ result: unknown }>(ctx.db, 'SELECT result FROM draws')) {
-        const list = (typeof d.result === 'string' ? JSON.parse(d.result) : d.result) as { code: string }[];
-        for (const w of list) prev.add(w.code);
-      }
-      pool = pool.filter((p) => !prev.has(p.code));
-    }
-    if (pool.length < b.data.count) return reply.code(409).send({ error: 'pool', poolSize: pool.length });
-    const a = pool.slice();
-    for (let i = 0; i < b.data.count; i++) { const j = i + randomInt(a.length - i); [a[i], a[j]] = [a[j]!, a[i]!]; }
-    const winners = a.slice(0, b.data.count).map((w, i) => ({ place: i + 1, code: w.code, name: w.full_name, phone: nicePhone(w.phone), username: w.username }));
-    const res = await run(ctx.db, 'INSERT INTO draws (actor, title, winners_count, pool_size, include_suspicious, result, created_at) VALUES (?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(3))',
-      [req.smyActor ?? null, b.data.title, b.data.count, pool.length, b.data.includeSuspicious ? 1 : 0, JSON.stringify(winners)]);
-    await audit(ctx, req.smyActor ?? null, 'draw', String(res.insertId), { count: b.data.count, pool: pool.length });
-    return { id: res.insertId, poolSize: pool.length, winners };
-  });
-
   if (full) r.get('/logs', async () => ({ items: (await all(ctx.db, 'SELECT id, actor, action, target, details, created_at FROM admin_logs ORDER BY id DESC LIMIT 100')).map((x) => ({
     id: n(x.id), actor: x.actor, action: x.action, target: x.target, details: x.details, createdAt: x.created_at,
   })) }));
@@ -415,9 +388,9 @@ function row(p: Record<string, unknown>) {
 }
 
 // --- zavod paneli hisoblari (faqat SMY) ---
-const permsSchema = z.object({ moderate: z.boolean(), export: z.boolean(), draw: z.boolean(), broadcast: z.boolean() });
+const permsSchema = z.object({ moderate: z.boolean(), export: z.boolean(), broadcast: z.boolean() });
 export type Perms = z.infer<typeof permsSchema>;
-export const NO_PERMS: Perms = { moderate: false, export: false, draw: false, broadcast: false };
+export const NO_PERMS: Perms = { moderate: false, export: false, broadcast: false };
 export function parsePerms(v: unknown): Perms {
   try { const p = permsSchema.partial().parse(typeof v === 'string' ? JSON.parse(v) : v); return { ...NO_PERMS, ...p }; } catch { return { ...NO_PERMS }; }
 }

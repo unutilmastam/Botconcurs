@@ -75,7 +75,7 @@ const lastText = () => [...tgCalls].reverse().find((c) => c.method === 'sendMess
 beforeAll(async () => {
   const base = await startMockTelegram();
   db = createDb(URL_DB);
-  for (const t of ['panel_sessions', 'panel_users', 'draws', 'broadcasts', 'settings', 'admin_logs', 'capture_tokens', 'photo_rejections', 'photos', 'participants', 'counters', 'users', 'schema_migrations']) await db.query(`DROP TABLE IF EXISTS ${t}`);
+  for (const t of ['prizes', 'panel_sessions', 'panel_users', 'draws', 'broadcasts', 'settings', 'admin_logs', 'capture_tokens', 'photo_rejections', 'photos', 'participants', 'counters', 'users', 'schema_migrations']) await db.query(`DROP TABLE IF EXISTS ${t}`);
   await migrate(db, join(__dirname, '../migrations'));
   const cfg = loadConfig({ DATABASE_URL: URL_DB, APP_SECRET: 's'.repeat(40), PUBLIC_URL: 'https://konkurs.example.uz', SMY_KEY: KEY, TG_API_BASE: base, GEMINI_API_BASE: base, WORKER: 'off', TMP_DIR: mkdtempSync(join(tmpdir(), 'kk-')), NODE_ENV: 'test' });
   ctx = makeCtx(cfg, db, Fastify().log, join(__dirname, '../assets'));
@@ -158,6 +158,13 @@ describe("to'liq oqim: bot → kamera → raqam", () => {
   it('jonli rasm → raqam BARFF-000001, navbat → kanal → ishtirokchiga xabar', async () => {
     const tok = (await app.inject({ method: 'POST', url: '/api/app/capture-token', headers: { 'x-init-data': initData } })).json().token as string;
     const photo = readFileSync(join(__dirname, 'fixtures', 'live.jpg'));
+    // K14: avval tekshirish — ro'yxatga olmaydi, token ishlatilmaydi, AI bir marta chaqiriladi
+    const noTok = await app.inject({ method: 'POST', url: '/api/app/check', headers: { 'x-init-data': initData, 'content-type': 'image/jpeg' }, payload: photo });
+    expect(noTok.statusCode).toBe(403);
+    const chk = await app.inject({ method: 'POST', url: '/api/app/check', headers: { 'x-init-data': initData, 'x-capture-token': tok, 'content-type': 'image/jpeg' }, payload: photo });
+    expect(chk.statusCode, chk.body).toBe(200);
+    expect(chk.json()).toEqual({ ok: true });
+    expect((await db.query('SELECT COUNT(*) AS n FROM participants'))[0]).toMatchObject([{ n: 0 }]);
     const r = await app.inject({ method: 'POST', url: '/api/app/photo', headers: { 'x-init-data': initData, 'x-capture-token': tok, 'content-type': 'image/jpeg' }, payload: photo });
     expect(r.statusCode).toBe(200);
     expect(r.json().code).toBe('BARFF-000001');
@@ -179,15 +186,14 @@ describe("to'liq oqim: bot → kamera → raqam", () => {
     const r = await app.inject({ method: 'POST', url: '/api/app/capture-token', headers: { 'x-init-data': initData } });
     expect(r.statusCode).toBe(409);
   });
-  it('SMY: ro‘yxat, holat, g‘olib, CSV', async () => {
+  it('SMY: ro‘yxat, holat, CSV; g‘olib aniqlash yo‘q', async () => {
     const st = (await smy('GET', '/status')).json();
     expect(st.counts.active + st.counts.suspicious).toBe(1);
     const list = (await smy('GET', '/participants?q=Aziz')).json();
     expect(list.items[0]).toMatchObject({ code: 'BARFF-000001', name: 'Aziz Karimov', phone: '+998 90 123 45 67' });
-    const d = await smy('POST', '/draws', { title: 'Bosh sovrin', count: 1, includeSuspicious: true });
-    expect(d.json().winners[0].code).toBe('BARFF-000001');
-    const d2 = await smy('POST', '/draws', { title: 'Yana', count: 1, includeSuspicious: true });
-    expect(d2.statusCode).toBe(409);
+    // K14: g'olib aniqlash olib tashlangan
+    expect((await smy('POST', '/draws', { title: 'Bosh sovrin', count: 1 })).statusCode).toBe(404);
+    expect((await smy('GET', '/draws')).statusCode).toBe(404);
     const csv = await smy('GET', '/export.csv');
     expect(csv.body).toContain('BARFF-000001;');
     const logs = (await smy('GET', '/logs')).json();
@@ -267,6 +273,45 @@ describe('AI tekshiruv va ishtirokchini o‘chirish', () => {
   }, 60_000);
   it('zavod paneli o‘chira olmaydi', async () => {
     const r = await app.inject({ method: 'DELETE', url: '/panel/api/participants/1', headers: { 'x-panel': '1' } });
+    expect([401, 404]).toContain(r.statusCode);
+  });
+});
+
+describe("K14: sovg'alar", () => {
+  const png = async (w = 200, h = 150) => (await new Jimp({ width: w, height: h, color: 0xff7a1aff }).getBuffer('image/png')).toString('base64');
+  it('SMY qo‘shadi, tahrirlaydi, o‘chiradi; noto‘g‘ri rasm — 400', async () => {
+    expect((await smy('POST', '/prizes', { title: 'Sovg‘a', imageBase64: Buffer.from('salom dunyo '.repeat(20)).toString('base64') })).statusCode).toBe(400);
+    const a = await smy('POST', '/prizes', { title: 'Bosh sovg‘a — Damas', description: 'Yangi avtomobil', imageBase64: await png() });
+    expect(a.statusCode, a.body).toBe(200);
+    const b = await smy('POST', '/prizes', { title: 'Smartfon', imageBase64: await png(64, 64) });
+    expect(b.statusCode).toBe(200);
+    const list = (await smy('GET', '/prizes')).json();
+    expect(list.items.map((x: { title: string }) => x.title)).toEqual(['Bosh sovg‘a — Damas', 'Smartfon']);
+    const img = await smy('GET', `/prizes/${a.json().id}/image`);
+    expect(img.headers['content-type']).toBe('image/jpeg');
+    expect(img.rawPayload[0]).toBe(0xff);
+    expect((await smy('PUT', `/prizes/${b.json().id}`, { title: 'iPhone', sort: 0 })).statusCode).toBe(200);
+    expect((await smy('GET', '/prizes')).json().items[0].title).toBe('iPhone');
+    expect((await smy('DELETE', `/prizes/${b.json().id}`)).statusCode).toBe(200);
+    expect((await smy('GET', '/prizes')).json().items).toHaveLength(1);
+    expect((await smy('DELETE', '/prizes/99999')).statusCode).toBe(404);
+  });
+  it('bot: /start va «Sovg‘alar» — rasm bilan; file_id eslab qolinadi', async () => {
+    const sec = await ctx.settings.secrets();
+    tgCalls = [];
+    await bot({ text: "Sovg'alar" }, sec.webhookSecret);
+    const photos = tgCalls.filter((c) => c.method === 'sendPhoto');
+    expect(photos).toHaveLength(1);
+    const fid = ((await db.query('SELECT tg_file_id FROM prizes'))[0] as { tg_file_id: string | null }[])[0]?.tg_file_id;
+    expect(fid).toMatch(/^FILE/);
+    tgCalls = [];
+    await bot({ text: '/start' }, sec.webhookSecret);
+    const again = tgCalls.filter((c) => c.method === 'sendPhoto');
+    expect(again.at(-1)?.body.photo).toBe(fid);
+    expect(String(again.at(-1)?.body.caption)).toContain('Damas');
+  });
+  it('zavod paneli sovg‘alarni o‘zgartira olmaydi (faqat SMY)', async () => {
+    const r = await app.inject({ method: 'GET', url: '/panel/api/prizes' });
     expect([401, 404]).toContain(r.statusCode);
   });
 });
@@ -351,7 +396,7 @@ describe('zavod paneli (alohida hisob)', () => {
     expect((await panel('POST', `/participants/${id}/status`, { status: 'suspicious' })).statusCode).toBe(200);
     expect((await panel('POST', `/participants/${id}/status`, { status: 'active' })).statusCode).toBe(200);
     expect((await panel('GET', '/export.csv')).statusCode).toBe(403);
-    expect((await panel('POST', '/draws', { title: 'X', count: 1 })).statusCode).toBe(403);
+    expect((await panel('POST', '/draws', { title: 'X', count: 1 })).statusCode).toBe(404);
     expect((await panel('GET', '/broadcasts')).statusCode).toBe(403);
     for (const u of ['/settings', '/logs', '/panel-users', '/bot/webhook']) expect((await panel('GET', u)).statusCode).toBe(404);
     const logs = (await smy('GET', '/logs')).json().items as { actor: string; action: string }[];

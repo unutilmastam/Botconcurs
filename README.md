@@ -14,13 +14,13 @@ Telegram bot + Mini App (jonli kamera) + server. Boshqaruv **SMY Control** ilova
 ## SMY Control'dan boshqariladi
 
 Umumiy ko'rsatkichlar, to'xtatish/davom ettirish · ishtirokchilar (qidiruv, rasm, tasdiqlash/shubhali/bekor, Excel) ·
-g'oliblarni tasodifiy aniqlash · botda e'lon yuborish · bot tokeni, saqlash kanali, sanalar, matnlar · jurnal.
+sovg'alar (rasm bilan, botda ko'rinadi) · botda e'lon yuborish · bot tokeni, saqlash kanali, sanalar, matnlar · jurnal.
 
 ## Zavod egasi paneli
 
 `https://<konkurs manzili>/panel/` — zavod egasi o'z login-paroli bilan kiradi (SMY Control'ga kira olmaydi).
 Hisobni SMY → Konkurs → **Zavod hisobi** bo'limida yaratasiz va ruxsatlarni belgilaysiz:
-kuzatish (doim), ishtirokchilarni tasdiqlash, Excel, g'olib aniqlash, e'lon.
+kuzatish (doim), ishtirokchilarni tasdiqlash, Excel, e'lon.
 Xavfsizlik: parol bcrypt bilan saqlanadi, 5 marta xato → 15 daqiqa qulf, HttpOnly cookie sessiya (30 kun),
 hisob o'chirilsa yoki parol almashsa — darhol chiqariladi. Har bir amal jurnalga "Zavod: ism" deb yoziladi.
 
