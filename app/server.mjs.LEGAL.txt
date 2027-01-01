@@ -1,0 +1,342 @@
+Bundled license information:
+
+toad-cache/dist/toad-cache.cjs:
+  /**
+   * toad-cache
+   *
+   * @copyright 2026 Igor Savin <kibertoad@gmail.com>
+   * @license MIT
+   * @version 3.7.3
+   */
+
+@fastify/proxy-addr/index.js:
+  /*!
+   * proxy-addr
+   * Copyright(c) 2021 Fastify collaborators
+   * Copyright(c) 2014-2016 Douglas Christopher Wilson
+   * MIT Licensed
+   */
+
+light-my-request/lib/form-data.js:
+  /*! formdata-polyfill. MIT License. Jimmy Wärting <https://jimmy.warting.se/opensource> */
+
+escape-html/index.js:
+  /*!
+   * escape-html
+   * Copyright(c) 2012-2013 TJ Holowaychuk
+   * Copyright(c) 2015 Andreas Lubbe
+   * Copyright(c) 2015 Tiancheng "Timothy" Gu
+   * MIT Licensed
+   */
+
+@fastify/send/lib/containsDotFile.js:
+@fastify/send/lib/contentRange.js:
+@fastify/send/lib/createHtmlDocument.js:
+@fastify/send/index.js:
+  /*!
+   * send
+   * Copyright(c) 2012 TJ Holowaychuk
+   * Copyright(c) 2014-2022 Douglas Christopher Wilson
+   * MIT Licensed
+   */
+
+@fastify/send/lib/parseBytesRange.js:
+  /*!
+   * Based on range-parser
+   *
+   * Copyright(c) 2012-2014 TJ Holowaychuk
+   * Copyright(c) 2015-2016 Douglas Christopher Wilson
+   * MIT Licensed
+   */
+
+depd/index.js:
+  /*!
+   * depd
+   * Copyright(c) 2014-2018 Douglas Christopher Wilson
+   * MIT Licensed
+   */
+
+statuses/index.js:
+  /*!
+   * statuses
+   * Copyright(c) 2014 Jonathan Ong
+   * Copyright(c) 2016 Douglas Christopher Wilson
+   * MIT Licensed
+   */
+
+toidentifier/index.js:
+  /*!
+   * toidentifier
+   * Copyright(c) 2016 Douglas Christopher Wilson
+   * MIT Licensed
+   */
+
+http-errors/index.js:
+  /*!
+   * http-errors
+   * Copyright(c) 2014 Jonathan Ong
+   * Copyright(c) 2016 Douglas Christopher Wilson
+   * MIT Licensed
+   */
+
+content-disposition/dist/index.js:
+  /*!
+   * content-disposition
+   * Copyright(c) 2014-2017 Douglas Christopher Wilson
+   * MIT Licensed
+   */
+
+sql-escaper/lib/index.js:
+  /*!
+  * Adapted from https://github.com/mysqljs/sqlstring/blob/cd528556b4b6bcf300c3db515026935dedf7cfa1/lib/SqlString.js
+  * MIT LICENSE: https://github.com/mysqljs/sqlstring/blob/cd528556b4b6bcf300c3db515026935dedf7cfa1/LICENSE
+  */
+
+long/umd/index.js:
+  /**
+   * @license
+   * Copyright 2009 The Closure Library Authors
+   * Copyright 2020 Daniel Wirtz / The long.js Authors.
+   *
+   * Licensed under the Apache License, Version 2.0 (the "License");
+   * you may not use this file except in compliance with the License.
+   * You may obtain a copy of the License at
+   *
+   *     http://www.apache.org/licenses/LICENSE-2.0
+   *
+   * Unless required by applicable law or agreed to in writing, software
+   * distributed under the License is distributed on an "AS IS" BASIS,
+   * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   * See the License for the specific language governing permissions and
+   * limitations under the License.
+   *
+   * SPDX-License-Identifier: Apache-2.0
+   */
+
+image-q/dist/cjs/image-q.cjs:
+image-q/dist/esm/image-q.mjs:
+  /**
+   * @preserve
+   * Copyright 2015-2018 Igor Bezkrovnyi
+   * All rights reserved. (MIT Licensed)
+   *
+   * cie94.ts - part of Image Quantization Library
+   */
+  /**
+   * @preserve
+   * Copyright 2015-2018 Igor Bezkrovnyi
+   * All rights reserved. (MIT Licensed)
+   *
+   * ciede2000.ts - part of Image Quantization Library
+   */
+  /**
+   * @preserve
+   * Copyright 2015-2018 Igor Bezkrovnyi
+   * All rights reserved. (MIT Licensed)
+   *
+   * cmetric.ts - part of Image Quantization Library
+   */
+  /**
+   * @preserve
+   * Copyright 2015-2018 Igor Bezkrovnyi
+   * All rights reserved. (MIT Licensed)
+   *
+   * common.ts - part of Image Quantization Library
+   */
+  /**
+   * @preserve
+   * Copyright 2015-2018 Igor Bezkrovnyi
+   * All rights reserved. (MIT Licensed)
+   *
+   * constants.ts - part of Image Quantization Library
+   */
+  /**
+   * @preserve
+   * Copyright 2015-2018 Igor Bezkrovnyi
+   * All rights reserved. (MIT Licensed)
+   *
+   * ditherErrorDiffusionArray.ts - part of Image Quantization Library
+   */
+  /**
+   * @preserve
+   * Copyright 2015-2018 Igor Bezkrovnyi
+   * All rights reserved. (MIT Licensed)
+   *
+   * euclidean.ts - part of Image Quantization Library
+   */
+  /**
+   * @preserve
+   * Copyright 2015-2018 Igor Bezkrovnyi
+   * All rights reserved. (MIT Licensed)
+   *
+   * helper.ts - part of Image Quantization Library
+   */
+  /**
+   * @preserve
+   * Copyright 2015-2018 Igor Bezkrovnyi
+   * All rights reserved. (MIT Licensed)
+   *
+   * hueStatistics.ts - part of Image Quantization Library
+   */
+  /**
+   * @preserve
+   * Copyright 2015-2018 Igor Bezkrovnyi
+   * All rights reserved. (MIT Licensed)
+   *
+   * iq.ts - Image Quantization Library
+   */
+  /**
+   * @preserve
+   * Copyright 2015-2018 Igor Bezkrovnyi
+   * All rights reserved. (MIT Licensed)
+   *
+   * lab2rgb.ts - part of Image Quantization Library
+   */
+  /**
+   * @preserve
+   * Copyright 2015-2018 Igor Bezkrovnyi
+   * All rights reserved. (MIT Licensed)
+   *
+   * lab2xyz.ts - part of Image Quantization Library
+   */
+  /**
+   * @preserve
+   * Copyright 2015-2018 Igor Bezkrovnyi
+   * All rights reserved. (MIT Licensed)
+   *
+   * manhattanNeuQuant.ts - part of Image Quantization Library
+   */
+  /**
+   * @preserve
+   * Copyright 2015-2018 Igor Bezkrovnyi
+   * All rights reserved. (MIT Licensed)
+   *
+   * nearestColor.ts - part of Image Quantization Library
+   */
+  /**
+   * @preserve
+   * Copyright 2015-2018 Igor Bezkrovnyi
+   * All rights reserved. (MIT Licensed)
+   *
+   * palette.ts - part of Image Quantization Library
+   */
+  /**
+   * @preserve
+   * Copyright 2015-2018 Igor Bezkrovnyi
+   * All rights reserved. (MIT Licensed)
+   *
+   * pngQuant.ts - part of Image Quantization Library
+   */
+  /**
+   * @preserve
+   * Copyright 2015-2018 Igor Bezkrovnyi
+   * All rights reserved. (MIT Licensed)
+   *
+   * point.ts - part of Image Quantization Library
+   */
+  /**
+   * @preserve
+   * Copyright 2015-2018 Igor Bezkrovnyi
+   * All rights reserved. (MIT Licensed)
+   *
+   * pointContainer.ts - part of Image Quantization Library
+   */
+  /**
+   * @preserve
+   * Copyright 2015-2018 Igor Bezkrovnyi
+   * All rights reserved. (MIT Licensed)
+   *
+   * rgb2hsl.ts - part of Image Quantization Library
+   */
+  /**
+   * @preserve
+   * Copyright 2015-2018 Igor Bezkrovnyi
+   * All rights reserved. (MIT Licensed)
+   *
+   * rgb2lab.ts - part of Image Quantization Library
+   */
+  /**
+   * @preserve
+   * Copyright 2015-2018 Igor Bezkrovnyi
+   * All rights reserved. (MIT Licensed)
+   *
+   * rgb2xyz.ts - part of Image Quantization Library
+   */
+  /**
+   * @preserve
+   * Copyright 2015-2018 Igor Bezkrovnyi
+   * All rights reserved. (MIT Licensed)
+   *
+   * ssim.ts - part of Image Quantization Library
+   */
+  /**
+   * @preserve
+   * Copyright 2015-2018 Igor Bezkrovnyi
+   * All rights reserved. (MIT Licensed)
+   *
+   * wuQuant.ts - part of Image Quantization Library
+   */
+  /**
+   * @preserve
+   * Copyright 2015-2018 Igor Bezkrovnyi
+   * All rights reserved. (MIT Licensed)
+   *
+   * xyz2lab.ts - part of Image Quantization Library
+   */
+  /**
+   * @preserve
+   * Copyright 2015-2018 Igor Bezkrovnyi
+   * All rights reserved. (MIT Licensed)
+   *
+   * xyz2rgb.ts - part of Image Quantization Library
+   */
+  /**
+   * @preserve
+   * MIT License
+   *
+   * Copyright 2015-2018 Igor Bezkrovnyi
+   *
+   * Permission is hereby granted, free of charge, to any person obtaining a copy
+   * of this software and associated documentation files (the "Software"), to
+   * deal in the Software without restriction, including without limitation the
+   * rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+   * sell copies of the Software, and to permit persons to whom the Software is
+   * furnished to do so, subject to the following conditions:
+   *
+   * The above copyright notice and this permission notice shall be included in
+   * all copies or substantial portions of the Software.
+   *
+   * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+   * THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+   * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+   * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+   * IN THE SOFTWARE.
+   *
+   * riemersma.ts - part of Image Quantization Library
+   */
+  /**
+   * @preserve TypeScript port:
+   * Copyright 2015-2018 Igor Bezkrovnyi
+   * All rights reserved. (MIT Licensed)
+   *
+   * colorHistogram.ts - part of Image Quantization Library
+   */
+  /**
+   * @preserve TypeScript port:
+   * Copyright 2015-2018 Igor Bezkrovnyi
+   * All rights reserved. (MIT Licensed)
+   *
+   * neuquant.ts - part of Image Quantization Library
+   */
+  /**
+   * @preserve TypeScript port:
+   * Copyright 2015-2018 Igor Bezkrovnyi
+   * All rights reserved. (MIT Licensed)
+   *
+   * rgbquant.ts - part of Image Quantization Library
+   */
+
+ieee754/index.js:
+  /*! ieee754. BSD-3-Clause License. Feross Aboukhadijeh <https://feross.org/opensource> */
