@@ -351,7 +351,8 @@ describe('K15/K17: obuna shartlari, chipta, rangli tugmalar', () => {
     const kb = typeof menu.body.reply_markup === 'string' ? menu.body.reply_markup : JSON.stringify(menu.body.reply_markup);
     expect(kb).toContain('"style":"success"');
     expect(kb).toContain('🎁 Konkursda qatnashish');
-    expect(kb).toContain('📣 Sahifalarimiz');
+    expect(kb).toContain('📣 Sahifalar');
+    expect(kb).toContain('"resize_keyboard":true'); // ixcham
     // /start — sahifalar tugmalari ham
     expect(JSON.stringify(toU2().map((c) => c.body))).toContain('https://instagram.com/barff');
     tgCalls = [];
@@ -382,6 +383,11 @@ describe('K15/K17: obuna shartlari, chipta, rangli tugmalar', () => {
     expect(links).toContain('https://youtube.com/@barff');
     expect(links).toContain("✅ Obuna bo'ldim");
     expect(toU2().some((c) => c.method === 'sendPhoto')).toBe(false);
+    // Mini App yopilgan bo'lsa ham — botda «Konkursda qatnashish» obuna tugmalarini qayta chiqaradi
+    tgCalls = [];
+    await say({ text: '🎁 Konkursda qatnashish' });
+    expect(JSON.stringify(toU2().map((c) => c.body))).toContain('https://t.me/barff_uz');
+    expect(tgCalls.filter((c) => c.method === 'deleteMessage')).toHaveLength(2); // eski obuna xabarlari almashtirildi
     // Telegram kanalga obuna bo'lmagan — chipta yo'q
     memberStatus = 'left';
     const no = await app.inject({ method: 'POST', url: '/api/app/subscribed', headers: { 'x-init-data': init2() } });
@@ -397,6 +403,8 @@ describe('K15/K17: obuna shartlari, chipta, rangli tugmalar', () => {
     const ticket = toU2().find((c) => c.method === 'sendPhoto');
     expect(ticket, JSON.stringify(tgCalls)).toBeTruthy();
     expect(String(ticket!.body.caption)).toMatch(/BARFF-\d{6}/);
+    // obuna tugmalari bo'lgan xabarlar o'chirildi
+    expect(tgCalls.filter((c) => c.method === 'deleteMessage' && String(c.body.chat_id) === String(u2.id))).toHaveLength(2);
     const me = (await app.inject({ url: '/api/app/me', headers: { 'x-init-data': init2() } })).json();
     expect(me).toMatchObject({ status: 'participant' });
     // qayta bosish — chipta ikkinchi marta yuborilmaydi

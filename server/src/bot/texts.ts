@@ -2,8 +2,8 @@
 /** Tugma yozuvlari (eski klaviaturadan kelgan matn ham tanilsin). */
 const LABEL = {
   join: 'Konkursda qatnashish',
-  profile: 'Mening profilim',
-  mine: 'Ishtirokim',
+  profile: 'Profilim',
+  mine: 'Chiptam',
   rules: 'Qoidalar',
   help: 'Yordam',
   sendPhone: 'Raqamni yuborish',
@@ -11,8 +11,14 @@ const LABEL = {
   camera: 'Rasmga olish',
   prizes: "Sovg'alar",
   subscribed: "Obuna bo'ldim",
-  socials: 'Sahifalarimiz',
+  socials: 'Sahifalar',
 } as const;
+/** Eski klaviatura yozuvlari ham tanilsin. */
+const OLD: Partial<Record<keyof typeof LABEL, string[]>> = {
+  profile: ['Mening profilim', '👤 Mening profilim'],
+  mine: ['Ishtirokim', '🎫 Ishtirokim'],
+  socials: ['Sahifalarimiz', '📣 Sahifalarimiz'],
+};
 /** K15: tugmalar belgili (Telegram tugmasida faqat emoji ko'rinadi) va rangli (`style`). */
 const ICON: Record<keyof typeof LABEL, string> = {
   join: '🎁',
@@ -31,7 +37,7 @@ export type BtnKey = keyof typeof LABEL;
 export const BTN = Object.fromEntries(
   (Object.keys(LABEL) as BtnKey[]).map((k) => [k, `${ICON[k]} ${LABEL[k]}`]),
 ) as Record<BtnKey, string>;
-export const isBtn = (text: string, k: BtnKey): boolean => text === BTN[k] || text === LABEL[k];
+export const isBtn = (text: string, k: BtnKey): boolean => text === BTN[k] || text === LABEL[k] || (OLD[k]?.includes(text) ?? false);
 
 export const T = {
   subsHint: "Hammasiga obuna bo'lgach, pastdagi «✅ Obuna bo'ldim» tugmasini bosing — shaxsiy raqamli chiptangiz darhol keladi.",

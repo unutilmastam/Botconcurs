@@ -8,8 +8,9 @@ import type { TgApi } from '../telegram/api.js';
 import type { TgFrom, UserRow } from '../users.js';
 import { participantOf, setState, upsertUser } from '../users.js';
 import { sendPrizes } from '../prizes.js';
-import { markSubs, subsButtons, subsConfigured, tgMember } from '../subs.js';
-import { sendTicket } from '../ticket.js';
+import { markSubs, subsButtons, subsConfigured, subsOk, tgMember } from '../subs.js';
+import { askSubsForTicket, sendTicket } from '../ticket.js';
+import type { ParticipantRow } from '../users.js';
 import { BTN, T, isBtn } from './texts.js';
 
 type Msg = {
@@ -25,15 +26,15 @@ export type Update = {
   my_chat_member?: { chat: { id: number; type: string; title?: string }; from: TgFrom; new_chat_member: { status: string } };
 };
 
-/** K15: katta (resize_keyboard yo'q — tugmalar baland), rangli, belgili asosiy menyu. */
+/** K19: ixcham (resize_keyboard), rangli, belgili asosiy menyu — 3 qator. */
 export function mainKeyboard() {
   return {
     keyboard: [
       [{ text: BTN.join, style: 'success' }],
-      [{ text: BTN.prizes, style: 'primary' }, { text: BTN.socials, style: 'primary' }],
-      [{ text: BTN.profile }, { text: BTN.mine }],
-      [{ text: BTN.rules }, { text: BTN.help }],
+      [{ text: BTN.prizes, style: 'primary' }, { text: BTN.mine, style: 'success' }, { text: BTN.socials, style: 'primary' }],
+      [{ text: BTN.profile }, { text: BTN.rules }, { text: BTN.help }],
     ],
+    resize_keyboard: true,
     is_persistent: true,
   };
 }
@@ -117,7 +118,7 @@ export async function handleUpdate(ctx: Ctx, tg: TgApi, u: Update): Promise<void
   if (isBtn(text, 'subscribed')) {
     // K17: obuna — rasm yuborilgandan keyin; tasdiqlansa chipta beriladi
     if (subsConfigured(s) && (await tgMember(ctx, s, user.tg_id, true)) === false) {
-      await send(T.notInChannel(s.subTelegram ?? ''), subsButtons(s));
+      await send(T.notInChannel(s.subTelegram ?? ''), subsKeyboard());
       return;
     }
     await markSubs(ctx, user.id);
@@ -155,6 +156,7 @@ type Send = (text: string, markup?: unknown) => Promise<unknown>;
 
 async function join(ctx: Ctx, user: UserRow, send: Send): Promise<void> {
   const p = await participantOf(ctx.db, user.id);
+  if (p && p.status !== 'cancelled' && (await needSubs(ctx, user, p))) { await askSubsForTicket(ctx, user.tg_id); return; }
   if (p && p.status !== 'cancelled') { await send(T.already(p.code), mainKeyboard()); return; }
   if (p) { await send(T.revoked(p.code, p.note ?? ''), mainKeyboard()); return; }
   const s = await ctx.settings.get();
@@ -179,6 +181,14 @@ async function showMine(ctx: Ctx, user: UserRow, send: Send): Promise<void> {
     else await send(T.notJoined, mainKeyboard());
     return;
   }
+  // K19: rasm yuborilgan, lekin obuna bo'lmagan — chipta uchun obuna tugmalari
+  if (p.status !== 'cancelled' && (await needSubs(ctx, user, p))) { await askSubsForTicket(ctx, user.tg_id); return; }
   const status = p.status === 'cancelled' ? T.statusCancelled : T.statusActive;
   await send(T.mine(p.code, fmtDate(new Date(p.created_at)), status) + (p.status === 'cancelled' ? '' : `\n\n${T.winnerNote}`), mainKeyboard());
+}
+
+/** Chipta hali berilmagan va obuna shartlari bajarilmagan. */
+async function needSubs(ctx: Ctx, user: UserRow, p: ParticipantRow): Promise<boolean> {
+  if (p.ticket_sent_at) return false;
+  return !(await subsOk(ctx, await ctx.settings.get(), user));
 }

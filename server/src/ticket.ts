@@ -34,6 +34,7 @@ export async function sendTicket(ctx: Ctx, participantId: number, photo: Buffer 
     const s = await ctx.settings.get();
     const jpeg = await ctx.ticket.make({ code: p.code, name: p.full_name ?? '', when: fmtTashkent(new Date(p.created_at)).replace(' ', '  |  '), title: s.contestTitle, photo: img });
     await tg.sendPhotoFile(p.tg_id, jpeg, T.accepted(p.code, s.successText), { reply_markup: mainKeyboard() });
+    await clearSubsPrompt(ctx, p.tg_id);
     return 'sent';
   } catch (e) {
     if (e instanceof TgError && e.code === 403) { await run(ctx.db, 'UPDATE users SET bot_blocked = 1 WHERE tg_id = ?', [p.tg_id]); return 'none'; }
@@ -47,6 +48,20 @@ export async function askSubsForTicket(ctx: Ctx, tgId: number): Promise<void> {
   const tg = await ctx.tg();
   if (!tg) return;
   const s = await ctx.settings.get();
-  await tg.call('sendMessage', { chat_id: tgId, text: `${T.subsForTicket}\n\n${s.subText}`, parse_mode: 'HTML', reply_markup: subsButtons(s) });
-  await tg.call('sendMessage', { chat_id: tgId, text: T.subsHint, reply_markup: subsKeyboard() });
+  await clearSubsPrompt(ctx, tgId);
+  const a = await tg.call<{ message_id: number }>('sendMessage', { chat_id: tgId, text: `${T.subsForTicket}\n\n${s.subText}`, parse_mode: 'HTML', reply_markup: subsButtons(s) });
+  const b = await tg.call<{ message_id: number }>('sendMessage', { chat_id: tgId, text: T.subsHint, reply_markup: subsKeyboard() });
+  await run(ctx.db, 'UPDATE users SET subs_msg_ids = ? WHERE tg_id = ?', [`${a.message_id},${b.message_id}`, tgId]);
+}
+
+/** K19: obuna tasdiqlangach — obuna tugmalari bo'lgan xabarlar o'chiriladi. */
+export async function clearSubsPrompt(ctx: Ctx, tgId: number): Promise<void> {
+  const u = await one<{ subs_msg_ids: string | null }>(ctx.db, 'SELECT subs_msg_ids FROM users WHERE tg_id = ?', [tgId]);
+  if (!u?.subs_msg_ids) return;
+  await run(ctx.db, 'UPDATE users SET subs_msg_ids = NULL WHERE tg_id = ?', [tgId]);
+  const tg = await ctx.tg();
+  if (!tg) return;
+  for (const id of u.subs_msg_ids.split(',').map(Number).filter(Boolean)) {
+    await tg.call('deleteMessage', { chat_id: tgId, message_id: id }).catch(() => undefined);
+  }
 }
