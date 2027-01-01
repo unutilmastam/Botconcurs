@@ -95,11 +95,13 @@ export function prizeRoutes(r: FastifyInstance, ctx: Ctx): void {
 }
 
 /** Botda sovg'alarni ko'rsatish. Sovg'a yo'q bo'lsa — false. */
-export async function sendPrizes(ctx: Ctx, tg: TgApi, chatId: number, header: string, markup?: unknown): Promise<boolean> {
+export async function sendPrizes(ctx: Ctx, tg: TgApi, chatId: number, header: string, markup?: unknown, onHeader?: (id?: number) => unknown): Promise<boolean> {
   const rows = await all<{ id: number; title: string; description: string | null; tg_file_id: string | null }>(ctx.db,
     'SELECT id, title, description, tg_file_id FROM prizes ORDER BY sort, id LIMIT ?', [MAX_PRIZES]);
   if (!rows.length) return false;
-  await tg.call('sendMessage', { chat_id: chatId, text: header, parse_mode: 'HTML', ...(markup ? { reply_markup: markup } : {}) });
+  const h = await tg.call<{ message_id?: number }>('sendMessage', { chat_id: chatId, text: header, parse_mode: 'HTML', ...(markup ? { reply_markup: markup } : {}) });
+  // sarlavha matni tozalanadi, sovg'a rasmlari suhbatda qoladi
+  await onHeader?.(h?.message_id);
   for (const p of rows) {
     const caption = `<b>${esc(p.title)}</b>${p.description ? `\n${esc(p.description)}` : ''}`.slice(0, 1024);
     try {

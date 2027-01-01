@@ -271,7 +271,7 @@ function smyOnly(r: FastifyInstance, ctx: Ctx): void {
       await run(c, 'DELETE FROM photos WHERE participant_id = ?', [id]);
       await run(c, 'DELETE FROM participants WHERE id = ?', [id]);
       await run(c, 'DELETE FROM photo_rejections WHERE user_id = ?', [p.user_id]);
-      await run(c, `UPDATE users SET full_name = NULL, phone = NULL, registered_at = NULL, state = 'new', subs_ok_at = NULL, subs_msg_ids = NULL,
+      await run(c, `UPDATE users SET full_name = NULL, phone = NULL, registered_at = NULL, state = 'new', subs_ok_at = NULL, subs_msg_ids = NULL, chat_msg_ids = NULL,
         updated_at = UTC_TIMESTAMP(3) WHERE id = ?`, [p.user_id]);
     });
     if (p.tmp_path) await unlink(p.tmp_path).catch(() => undefined);

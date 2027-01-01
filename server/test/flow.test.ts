@@ -430,6 +430,13 @@ describe('K15/K17: obuna shartlari, chipta, rangli tugmalar', () => {
     expect(tgCalls.filter((c) => c.method === 'deleteMessage' && String(c.body.chat_id) === String(u2.id)).length).toBeGreaterThanOrEqual(1);
     // chipta bilan klaviatura olib tashlandi — tugmalar boshqa ko'rinmaydi
     expect(JSON.stringify(ticket!.body.reply_markup)).toContain('remove_keyboard');
+    // K23: chipta berilgach suhbat tozalanadi — mijoz yozganlari va bot matnlari o'chadi
+    const bulk = tgCalls.filter((c) => c.method === 'deleteMessages' && String(c.body.chat_id) === String(u2.id));
+    expect(bulk.length, JSON.stringify(tgCalls.map((c) => c.method))).toBeGreaterThanOrEqual(1);
+    const gone = bulk.flatMap((c) => c.body.message_ids as number[]);
+    expect(gone.length).toBeGreaterThan(5);
+    const kept = (await db.query('SELECT chat_msg_ids FROM users WHERE tg_id = ?', [u2.id]))[0] as { chat_msg_ids: string | null }[];
+    expect(kept[0]!.chat_msg_ids).toBeNull();
     tgCalls = [];
     await say({ text: "✅ Obuna bo'ldim — chiptani olish" });
     expect(lastText()).toContain('allaqachon');

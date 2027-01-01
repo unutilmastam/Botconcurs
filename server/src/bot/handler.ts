@@ -8,7 +8,7 @@ import type { TgFrom, UserRow } from '../users.js';
 import { participantOf, setState, upsertUser } from '../users.js';
 import { sendPrizes } from '../prizes.js';
 import { markSubs, subsButtons, subsConfigured, subsOk, tgMember } from '../subs.js';
-import { askSubsForTicket, promptTicket, sendTicket } from '../ticket.js';
+import { askSubsForTicket, promptTicket, sendTicket, trackMsgs } from '../ticket.js';
 import type { ParticipantRow } from '../users.js';
 import { BTN, T, isBtn } from './texts.js';
 
@@ -65,8 +65,14 @@ export async function handleUpdate(ctx: Ctx, tg: TgApi, u: Update): Promise<void
   if (!m || !m.from || m.from.is_bot || m.chat.type !== 'private') return;
   const user = await upsertUser(ctx.db, m.from);
   const s = await ctx.settings.get();
-  const send = (text: string, markup?: unknown) =>
-    tg.call('sendMessage', { chat_id: m.chat.id, text, parse_mode: 'HTML', link_preview_options: { is_disabled: true }, ...(markup ? { reply_markup: markup } : {}) });
+  // K23: mijoz yozgan har bir xabar va botning javoblari chipta berilgach tozalanadi
+  const track = (id?: number) => trackMsgs(ctx, m.chat.id, [id]).catch(() => undefined);
+  await track(m.message_id);
+  const send = async (text: string, markup?: unknown) => {
+    const r = await tg.call<{ message_id?: number }>('sendMessage', { chat_id: m.chat.id, text, parse_mode: 'HTML', link_preview_options: { is_disabled: true }, ...(markup ? { reply_markup: markup } : {}) });
+    await track(r?.message_id);
+    return r;
+  };
 
   if (user.banned) { await send(T.banned, NO_KB); return; }
   const text = (m.text ?? '').trim();
@@ -76,18 +82,18 @@ export async function handleUpdate(ctx: Ctx, tg: TgApi, u: Update): Promise<void
     const name = esc(m.from.first_name || 'do‘st');
     const welcome = s.welcomeText.replaceAll('{name}', name);
     if (s.bannerFileId) {
-      await tg.call('sendPhoto', { chat_id: m.chat.id, photo: s.bannerFileId, caption: welcome.slice(0, 1024), parse_mode: 'HTML' })
-        .catch(() => send(welcome));
+      await tg.call<{ message_id?: number }>('sendPhoto', { chat_id: m.chat.id, photo: s.bannerFileId, caption: welcome.slice(0, 1024), parse_mode: 'HTML' })
+        .then((r) => track(r?.message_id), () => send(welcome));
     } else await send(welcome);
     // K14: botga kirgan har bir mijoz sovg'alarni ko'radi
-    await sendPrizes(ctx, tg, m.chat.id, T.prizesHeader).catch(() => undefined);
+    await sendPrizes(ctx, tg, m.chat.id, T.prizesHeader, undefined, track).catch(() => undefined);
     await step(ctx, { ...user, state: user.registered_at ? 'registered' : 'new' }, send);
     return;
   }
 
   // ma'lumot buyruqlari — klaviaturani o'zgartirmaydi
   if (isBtn(text, 'prizes') || text === '/prizes') {
-    const shown = await sendPrizes(ctx, tg, m.chat.id, T.prizesHeader).catch(() => false);
+    const shown = await sendPrizes(ctx, tg, m.chat.id, T.prizesHeader, undefined, track).catch(() => false);
     if (!shown) await send(T.noPrizes);
     return;
   }

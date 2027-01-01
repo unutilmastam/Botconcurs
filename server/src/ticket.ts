@@ -35,6 +35,7 @@ export async function sendTicket(ctx: Ctx, participantId: number, photo: Buffer 
     const jpeg = await ctx.ticket.make({ code: p.code, name: p.full_name ?? '', when: fmtTashkent(new Date(p.created_at)).replace(' ', '  |  '), title: s.contestTitle, photo: img });
     await tg.sendPhotoFile(p.tg_id, jpeg, T.accepted(p.code, s.successText), { reply_markup: NO_KB });
     await clearSubsPrompt(ctx, p.tg_id);
+    await clearChat(ctx, p.tg_id).catch(() => undefined);
     return 'sent';
   } catch (e) {
     if (e instanceof TgError && e.code === 403) { await run(ctx.db, 'UPDATE users SET bot_blocked = 1 WHERE tg_id = ?', [p.tg_id]); return 'none'; }
@@ -52,6 +53,7 @@ export async function askSubsForTicket(ctx: Ctx, tgId: number): Promise<void> {
   const a = await tg.call<{ message_id: number }>('sendMessage', { chat_id: tgId, text: `${T.subsForTicket}\n\n${s.subText}`, parse_mode: 'HTML', reply_markup: subsButtons(s) });
   const b = await tg.call<{ message_id: number }>('sendMessage', { chat_id: tgId, text: T.subsHint, reply_markup: subsKeyboard() });
   await addPromptIds(ctx, tgId, [a.message_id, b.message_id]);
+  await trackMsgs(ctx, tgId, [a.message_id, b.message_id]);
 }
 
 /** K20: rasm saqlangach — faqat bitta «🎫 Chiptani olish» tugmasi. */
@@ -61,6 +63,7 @@ export async function promptTicket(ctx: Ctx, tgId: number): Promise<void> {
   await clearSubsPrompt(ctx, tgId);
   const a = await tg.call<{ message_id: number }>('sendMessage', { chat_id: tgId, text: T.ticketStep, parse_mode: 'HTML', reply_markup: ticketKeyboard() });
   await addPromptIds(ctx, tgId, [a.message_id]);
+  await trackMsgs(ctx, tgId, [a.message_id]);
 }
 
 async function addPromptIds(ctx: Ctx, tgId: number, ids: number[]): Promise<void> {
@@ -79,5 +82,34 @@ export async function clearSubsPrompt(ctx: Ctx, tgId: number, keepTicketPrompt =
   if (!tg) return;
   for (const id of u.subs_msg_ids.split(',').map(Number).filter(Boolean)) {
     await tg.call('deleteMessage', { chat_id: tgId, message_id: id }).catch(() => undefined);
+  }
+}
+
+/**
+ * K23: chipta berilguncha suhbatdagi barcha yozuvlar (bot xabarlari va mijoz yozganlari) eslab qolinadi.
+ * Sovg'a rasmlari va chipta rasmi bu ro'yxatga kirmaydi — ular suhbatda qoladi.
+ */
+export async function trackMsgs(ctx: Ctx, tgId: number, ids: (number | undefined | null)[]): Promise<void> {
+  const add = ids.filter((x): x is number => typeof x === 'number' && x > 0);
+  if (!add.length) return;
+  const u = await one<{ chat_msg_ids: string | null; ticket: Date | null }>(ctx.db,
+    `SELECT u.chat_msg_ids, p.ticket_sent_at AS ticket FROM users u LEFT JOIN participants p ON p.user_id = u.id AND p.status <> 'cancelled' WHERE u.tg_id = ? LIMIT 1`, [tgId]);
+  if (!u || u.ticket) return; // chipta berilgandan keyin kuzatilmaydi
+  const all = [...(u.chat_msg_ids ? u.chat_msg_ids.split(',') : []), ...add.map(String)].slice(-300).join(',');
+  await run(ctx.db, 'UPDATE users SET chat_msg_ids = ? WHERE tg_id = ?', [all, tgId]);
+}
+
+/** K23: chipta berilgach — eslab qolingan barcha yozuvlar o'chiriladi (sovg'a rasmlari va chipta qoladi). */
+export async function clearChat(ctx: Ctx, tgId: number): Promise<void> {
+  const u = await one<{ chat_msg_ids: string | null }>(ctx.db, 'SELECT chat_msg_ids FROM users WHERE tg_id = ?', [tgId]);
+  if (!u?.chat_msg_ids) return;
+  await run(ctx.db, 'UPDATE users SET chat_msg_ids = NULL WHERE tg_id = ?', [tgId]);
+  const tg = await ctx.tg();
+  if (!tg) return;
+  const ids = [...new Set(u.chat_msg_ids.split(',').map(Number).filter((x) => x > 0))];
+  for (let i = 0; i < ids.length; i += 100) {
+    const part = ids.slice(i, i + 100);
+    const ok = await tg.call('deleteMessages', { chat_id: tgId, message_ids: part }).then(() => true, () => false);
+    if (!ok) for (const id of part) await tg.call('deleteMessage', { chat_id: tgId, message_id: id }).catch(() => undefined);
   }
 }
