@@ -2,7 +2,7 @@ import { readFile, unlink } from 'node:fs/promises';
 import type { FastifyInstance, FastifyReply, FastifyRequest, RouteShorthandOptions } from 'fastify';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
-import { cameraButton } from '../bot/handler.js';
+import { joinKeyboard } from '../bot/handler.js';
 import { T } from '../bot/texts.js';
 import type { Ctx } from '../context.js';
 import { audit } from '../context.js';
@@ -256,24 +256,32 @@ function smyOnly(r: FastifyInstance, ctx: Ctx): void {
     return { ...v, ms: Date.now() - t0 };
   });
 
-  /** Ishtirokchini butunlay o'chirish: raqam va rasm yozuvi o'chadi, odam qaytadan qatnasha oladi. */
+  /**
+   * K21: ishtirokchini butunlay o'chirish — raqam, rasm yozuvi, saqlash kanalidagi rasm xabari
+   * va botdagi ro'yxat (ism, telefon, obuna) o'chadi; odam botdan qaytadan ro'yxatdan o'ta oladi.
+   */
   r.delete('/participants/:id', async (req, reply) => {
     const id = Number((req.params as { id: string }).id);
     const notify = (req.query as { notify?: string }).notify === '1';
-    const p = await one<{ code: string; tg_id: number; user_id: number; tmp_path: string | null }>(ctx.db,
-      'SELECT p.code, p.user_id, u.tg_id, ph.tmp_path FROM participants p JOIN users u ON u.id = p.user_id LEFT JOIN photos ph ON ph.participant_id = p.id WHERE p.id = ?', [id]);
+    const p = await one<{ code: string; tg_id: number; user_id: number; tmp_path: string | null; ch: string | null; mid: number | null; msgs: string | null }>(ctx.db,
+      `SELECT p.code, p.user_id, u.tg_id, u.subs_msg_ids AS msgs, ph.tmp_path, ph.storage_channel_id AS ch, ph.telegram_message_id AS mid
+       FROM participants p JOIN users u ON u.id = p.user_id LEFT JOIN photos ph ON ph.participant_id = p.id WHERE p.id = ?`, [id]);
     if (!p) return bad(reply, 'not_found', 404);
     await tx(ctx.db, async (c) => {
       await run(c, 'DELETE FROM photos WHERE participant_id = ?', [id]);
       await run(c, 'DELETE FROM participants WHERE id = ?', [id]);
+      await run(c, 'DELETE FROM photo_rejections WHERE user_id = ?', [p.user_id]);
+      await run(c, `UPDATE users SET full_name = NULL, phone = NULL, registered_at = NULL, state = 'new', subs_ok_at = NULL, subs_msg_ids = NULL,
+        updated_at = UTC_TIMESTAMP(3) WHERE id = ?`, [p.user_id]);
     });
     if (p.tmp_path) await unlink(p.tmp_path).catch(() => undefined);
-    await audit(ctx, req.smyActor ?? null, 'participant.delete', p.code, { notify });
-    if (notify) {
-      const tg = await ctx.tg();
-      if (tg) await tg.call('sendMessage', { chat_id: p.tg_id, text: T.deleted(p.code), reply_markup: cameraButton(ctx) }).catch(() => undefined);
-    }
-    return { ok: true };
+    const tg = await ctx.tg();
+    let channelDeleted = false;
+    if (tg && p.ch && p.mid) channelDeleted = await tg.call('deleteMessage', { chat_id: p.ch, message_id: p.mid }).then(() => true, () => false);
+    if (tg && p.msgs) for (const m of p.msgs.split(',').map(Number).filter(Boolean)) await tg.call('deleteMessage', { chat_id: p.tg_id, message_id: m }).catch(() => undefined);
+    await audit(ctx, req.smyActor ?? null, 'participant.delete', p.code, { notify, channelDeleted });
+    if (notify && tg) await tg.call('sendMessage', { chat_id: p.tg_id, text: T.deleted(p.code), parse_mode: 'HTML', reply_markup: joinKeyboard() }).catch(() => undefined);
+    return { ok: true, channelDeleted };
   });
 
   /** Bot tokenini ulash: getMe → webhook → menyu tugmasi. Token shifrlab saqlanadi va qaytarilmaydi. */

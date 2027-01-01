@@ -1,7 +1,7 @@
 /** K17: chiptani yuborish — obuna shartlari bajarilgach (yoki shart bo'lmasa, rasm saqlangach). */
 import type { Ctx } from './context.js';
 import { one, run } from './db.js';
-import { mainKeyboard, subsKeyboard } from './bot/handler.js';
+import { NO_KB, subsKeyboard, ticketKeyboard } from './bot/handler.js';
 import { subsButtons } from './subs.js';
 import { T } from './bot/texts.js';
 import { fmtTashkent } from './lib/time.js';
@@ -33,7 +33,7 @@ export async function sendTicket(ctx: Ctx, participantId: number, photo: Buffer 
     if (!img && p.file_id) img = await tg.download(p.file_id).then((r) => r.data).catch(() => null);
     const s = await ctx.settings.get();
     const jpeg = await ctx.ticket.make({ code: p.code, name: p.full_name ?? '', when: fmtTashkent(new Date(p.created_at)).replace(' ', '  |  '), title: s.contestTitle, photo: img });
-    await tg.sendPhotoFile(p.tg_id, jpeg, T.accepted(p.code, s.successText), { reply_markup: mainKeyboard() });
+    await tg.sendPhotoFile(p.tg_id, jpeg, T.accepted(p.code, s.successText), { reply_markup: NO_KB });
     await clearSubsPrompt(ctx, p.tg_id);
     return 'sent';
   } catch (e) {
@@ -48,14 +48,30 @@ export async function askSubsForTicket(ctx: Ctx, tgId: number): Promise<void> {
   const tg = await ctx.tg();
   if (!tg) return;
   const s = await ctx.settings.get();
-  await clearSubsPrompt(ctx, tgId);
+  await clearSubsPrompt(ctx, tgId, true);
   const a = await tg.call<{ message_id: number }>('sendMessage', { chat_id: tgId, text: `${T.subsForTicket}\n\n${s.subText}`, parse_mode: 'HTML', reply_markup: subsButtons(s) });
   const b = await tg.call<{ message_id: number }>('sendMessage', { chat_id: tgId, text: T.subsHint, reply_markup: subsKeyboard() });
-  await run(ctx.db, 'UPDATE users SET subs_msg_ids = ? WHERE tg_id = ?', [`${a.message_id},${b.message_id}`, tgId]);
+  await addPromptIds(ctx, tgId, [a.message_id, b.message_id]);
+}
+
+/** K20: rasm saqlangach — faqat bitta «🎫 Chiptani olish» tugmasi. */
+export async function promptTicket(ctx: Ctx, tgId: number): Promise<void> {
+  const tg = await ctx.tg();
+  if (!tg) return;
+  await clearSubsPrompt(ctx, tgId);
+  const a = await tg.call<{ message_id: number }>('sendMessage', { chat_id: tgId, text: T.ticketStep, parse_mode: 'HTML', reply_markup: ticketKeyboard() });
+  await addPromptIds(ctx, tgId, [a.message_id]);
+}
+
+async function addPromptIds(ctx: Ctx, tgId: number, ids: number[]): Promise<void> {
+  const u = await one<{ subs_msg_ids: string | null }>(ctx.db, 'SELECT subs_msg_ids FROM users WHERE tg_id = ?', [tgId]);
+  const all = [...(u?.subs_msg_ids ? u.subs_msg_ids.split(',') : []), ...ids.map(String)].slice(-6).join(',');
+  await run(ctx.db, 'UPDATE users SET subs_msg_ids = ? WHERE tg_id = ?', [all, tgId]);
 }
 
 /** K19: obuna tasdiqlangach — obuna tugmalari bo'lgan xabarlar o'chiriladi. */
-export async function clearSubsPrompt(ctx: Ctx, tgId: number): Promise<void> {
+export async function clearSubsPrompt(ctx: Ctx, tgId: number, keepTicketPrompt = false): Promise<void> {
+  if (keepTicketPrompt) return; // «Chiptani olish» xabari qoladi, yangi tugmalar qo'shiladi
   const u = await one<{ subs_msg_ids: string | null }>(ctx.db, 'SELECT subs_msg_ids FROM users WHERE tg_id = ?', [tgId]);
   if (!u?.subs_msg_ids) return;
   await run(ctx.db, 'UPDATE users SET subs_msg_ids = NULL WHERE tg_id = ?', [tgId]);

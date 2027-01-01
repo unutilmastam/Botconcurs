@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ApiError, checkPhoto, confirmSubs, errText, getCaptureToken, getMe, sendPhoto, type AppState, type SubLink } from './api';
+import { ApiError, checkPhoto, errText, getCaptureToken, getMe, sendPhoto, type AppState, type SubLink } from './api';
 import { Camera } from './Camera';
 import { IAlert, IArrow, IBox, ICamera, ICheck, IClose, IInstagram, IRetake, IScan, IScreen, ISpark, ITelegram, ITicket, IYoutube } from './icons';
-import { closeApp, haptic, openUrl } from './tg';
+import { closeApp, haptic } from './tg';
 
 /** K14: rasm holati — tekshirilmoqda → o'tdi (yuborish) yoki rad etildi (qayta olish). */
 type Phase = 'idle' | 'checking' | 'passed' | 'rejected' | 'sending';
@@ -146,7 +146,7 @@ export function App() {
     case 'preview':
       return <Preview v={view} onCheck={() => void check()} onSend={() => void submit()} onRetake={retake} />;
     case 'subs':
-      return <Subs v={view} onDone={(code, at) => { haptic('success'); if (code) setView({ k: 'done', code, url: view.url, at: at ?? view.at, ticket: true }); else load(); }} />;
+      return <Subs v={view} />;
     case 'done':
       return (
         <div className="screen ok">
@@ -179,49 +179,42 @@ const NET: Record<SubLink['kind'], { name: string; hint: string; cls: string; Ic
   youtube: { name: 'YouTube', hint: 'Kanalga «Obuna bo‘lish»', cls: 'ytb', Icon: IYoutube },
 };
 
-/** K17: chipta uchun obuna — har bir sahifa tugmasi, hammasi ochilgach «Obuna bo'ldim». */
-function Subs({ v, onDone }: { v: Extract<View, { k: 'subs' }>; onDone: (code: string | null, at: string | null) => void }) {
-  const [opened, setOpened] = useState<Set<string>>(() => new Set());
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState('');
-  const all = v.links.every((l) => opened.has(l.kind));
-  const confirm = async () => {
-    setBusy(true); setErr('');
-    try {
-      const r = await confirmSubs();
-      onDone(r.code, r.createdAt);
-    } catch (e) {
-      haptic('error');
-      setErr(errText(e));
-    } finally { setBusy(false); }
-  };
+/**
+ * K20: rasm qabul qilindi — obuna botning o'zida. Oyna sahifalarni ko'rsatadi va
+ * bir necha soniyada o'zi yopilib, botga qaytadi (u yerda «🎫 Chiptani olish» tugmasi).
+ */
+const BACK_SEC = 5;
+function Subs({ v }: { v: Extract<View, { k: 'subs' }> }) {
+  const [left, setLeft] = useState(BACK_SEC);
+  useEffect(() => {
+    haptic('success');
+    const t = setInterval(() => setLeft((n) => n - 1), 1000);
+    return () => clearInterval(t);
+  }, []);
+  useEffect(() => { if (left <= 0) closeApp(); }, [left]);
   return (
     <div className="screen dark subs">
       <div className="subsin">
         <div className="tkic"><ITicket size={38} color="#fff" sw={2} /></div>
-        <h2>Chiptangizni oling</h2>
+        <h2>Rasmingiz qabul qilindi!</h2>
         <p className="s2">{v.text || "Konkurs chiptasini olish uchun quyidagi sahifalarimizga obuna bo'ling."}</p>
         <div className="nets">
           {v.links.map((l, i) => {
             const n = NET[l.kind];
-            const done = opened.has(l.kind);
             return (
-              <button key={l.kind} className={`net ${n.cls}${done ? ' on' : ''}`} style={{ animationDelay: `${i * 0.08}s` }}
-                onClick={() => { haptic('light'); setOpened((o) => new Set(o).add(l.kind)); openUrl(l.url); }}>
+              <div key={l.kind} className={`net ${n.cls}`} style={{ animationDelay: `${i * 0.08}s` }}>
                 <span className="nic"><n.Icon size={26} /></span>
-                <span className="ntx"><b>{n.name}</b><small>{done ? 'Ochildi' : n.hint}</small></span>
-                <span className="nst">{done ? <ICheck size={18} color="#fff" sw={3} /> : <IArrow size={18} color="#fff" sw={2.6} />}</span>
-              </button>
+                <span className="ntx"><b>{n.name}</b><small>{n.hint}</small></span>
+              </div>
             );
           })}
         </div>
-        {err && <div className="err" role="alert">{err}</div>}
+        <p className="subsh">Obuna bo'lish tugmalari botda chiqadi: «🎫 Chiptani olish» ni bosing.</p>
       </div>
       <div className="okb">
-        <button className="b2 p glow" disabled={!all || busy} onClick={() => void confirm()}>
-          {busy ? <><span className="spin sm" />Tekshirilmoqda</> : <><ICheck size={18} color="#fff" sw={3} />Obuna bo'ldim — chiptani olish</>}
+        <button className="b2 p glow" onClick={() => closeApp()}>
+          <IArrow size={18} color="#fff" sw={2.6} />Botga qaytish{left > 0 ? ` (${left})` : ''}
         </button>
-        {!all && <p className="subsh">Avval hamma sahifani ochib, obuna bo'ling</p>}
       </div>
     </div>
   );

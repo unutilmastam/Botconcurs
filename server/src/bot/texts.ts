@@ -10,13 +10,15 @@ const LABEL = {
   cancel: 'Bekor qilish',
   camera: 'Rasmga olish',
   prizes: "Sovg'alar",
-  subscribed: "Obuna bo'ldim",
+  subscribed: "Obuna bo'ldim — chiptani olish",
   socials: 'Sahifalar',
+  getTicket: 'Chiptani olish',
 } as const;
 /** Eski klaviatura yozuvlari ham tanilsin. */
 const OLD: Partial<Record<keyof typeof LABEL, string[]>> = {
   profile: ['Mening profilim', '👤 Mening profilim'],
   mine: ['Ishtirokim', '🎫 Ishtirokim'],
+  subscribed: ["Obuna bo'ldim", "✅ Obuna bo'ldim"],
   socials: ['Sahifalarimiz', '📣 Sahifalarimiz'],
 };
 /** K15: tugmalar belgili (Telegram tugmasida faqat emoji ko'rinadi) va rangli (`style`). */
@@ -32,6 +34,7 @@ const ICON: Record<keyof typeof LABEL, string> = {
   prizes: '🏆',
   subscribed: '✅',
   socials: '📣',
+  getTicket: '🎫',
 };
 export type BtnKey = keyof typeof LABEL;
 export const BTN = Object.fromEntries(
@@ -40,14 +43,18 @@ export const BTN = Object.fromEntries(
 export const isBtn = (text: string, k: BtnKey): boolean => text === BTN[k] || text === LABEL[k] || (OLD[k]?.includes(text) ?? false);
 
 export const T = {
-  subsHint: "Hammasiga obuna bo'lgach, pastdagi «✅ Obuna bo'ldim» tugmasini bosing — shaxsiy raqamli chiptangiz darhol keladi.",
-  notInChannel: (ch: string) => `Siz hali ${ch} kanaliga obuna bo'lmagansiz. Avval obuna bo'ling, so'ng yana «✅ Obuna bo'ldim» ni bosing.`,
+  pressJoin: "Konkursda qatnashish uchun pastdagi <b>«🎁 Konkursda qatnashish»</b> tugmasini bosing.",
+  photoStep: "📸 <b>Oxirgi qadam</b> — BARFF mahsulotini jonli rasmga oling.",
+  ticketStep: "🎉 <b>Rasmingiz qabul qilindi!</b>\n\nKonkurs chiptangizni olish uchun pastdagi <b>«🎫 Chiptani olish»</b> tugmasini bosing.",
+  statusNoTicket: 'Chipta olinmagan',
+  subsHint: "Hammasiga obuna bo'lgach, pastdagi <b>«✅ Obuna bo'ldim — chiptani olish»</b> tugmasini bosing.",
+  notInChannel: (ch: string) => `Siz hali ${ch} kanaliga obuna bo'lmagansiz. Yuqoridagi «Telegram kanal» tugmasi orqali obuna bo'ling, so'ng yana pastdagi tugmani bosing.`,
   socials: "📣 <b>BARFF sahifalari</b>\n\nBizni kuzatib boring — yangiliklar va sovg'alar shu yerda:",
   noSocials: "Sahifalarimiz tez orada qo'shiladi.",
   subsThanks: "Rahmat! Obuna shartlari bajarildi ✅",
   ticketSoon: "Rahmat! Chiptangiz tayyorlanmoqda — bir necha soniyada shu yerga keladi 🎫",
-  subsForTicket: "🎫 <b>Rasmingiz qabul qilindi!</b>",
-  askName: '<b>1 / 2</b>\nIsm va familiyangizni yozing:',
+  subsForTicket: "🎫 <b>Chiptani olish</b>",
+  askName: '<b>1 / 2</b>\nIsm va familiyangizni yozib yuboring:',
   badName: "Ism va familiyani to'g'ri yozing (masalan: Aziz Karimov).",
   askPhone: "<b>2 / 2</b>\nTelefon raqamingizni yuboring — pastdagi <b>«Raqamni yuborish»</b> tugmasini bosing.",
   phoneOnlyButton: "Raqamni qo'lda yozmang — pastdagi <b>«Raqamni yuborish»</b> tugmasini bosing.",
@@ -55,7 +62,7 @@ export const T = {
   phoneTaken: "Bu raqam boshqa Telegram akkauntida ro'yxatdan o'tgan. Har bir raqam bilan faqat bir marta qatnashish mumkin.",
   registered: (name: string) =>
     `<b>Rahmat, ${name}!</b> Oxirgi qadam qoldi.\n\nBARFF mahsulotini qo'lingizga oling va <b>jonli rasmga</b> tushing. Ishtirokchi raqamingiz rasm yuborilgandan so'ng beriladi.`,
-  takePhoto: "BARFF mahsulotini jonli rasmga olish uchun pastdagi tugmani bosing.",
+  takePhoto: "Pastdagi <b>«📸 Rasmga olish»</b> tugmasini bosing — kamera ochiladi.",
   already: (code: string) => `Siz allaqachon konkurs ishtirokchisiz.\nIshtirokchi raqamingiz: <b>${code}</b>`,
   cancelled: 'Bekor qilindi.',
   notJoined: "Siz hali konkursda qatnashmagansiz. «Konkursda qatnashish» tugmasini bosing.",
@@ -73,5 +80,5 @@ export const T = {
   statusNew: "Ro'yxatdan o'tmagan",
   revoked: (code: string, note: string) => `Ishtirokingiz (${code}) bekor qilindi.${note ? `\nSabab: ${note}` : ''}`,
   restored: (code: string) => `Ishtirokingiz (${code}) qayta tiklandi.`,
-  deleted: (code: string) => `Ishtirokingiz (${code}) o'chirildi. Xohlasangiz, BARFF mahsulotini qaytadan rasmga olib, yana qatnashishingiz mumkin.`,
+  deleted: (code: string) => `Ishtirokingiz (${code}) o'chirildi. Xohlasangiz, qaytadan ro'yxatdan o'tib qatnashishingiz mumkin — pastdagi <b>«🎁 Konkursda qatnashish»</b> tugmasini bosing.`,
 } as const;

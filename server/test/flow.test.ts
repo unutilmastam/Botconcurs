@@ -37,7 +37,7 @@ async function startMockTelegram(): Promise<string> {
   tg.addContentTypeParser('multipart/form-data', { parseAs: 'buffer', bodyLimit: 20e6 }, (_r, b, d) => {
     const txt = (b as Buffer).toString('latin1');
     const field = (n: string) => new RegExp(`name="${n}"\\r\\n\\r\\n([\\s\\S]*?)\\r\\n--`).exec(txt)?.[1];
-    d(null, { multipart: (b as Buffer).length, chat_id: field('chat_id'), caption: field('caption') ? Buffer.from(field('caption')!, 'latin1').toString('utf8') : undefined });
+    d(null, { multipart: (b as Buffer).length, chat_id: field('chat_id'), reply_markup: field('reply_markup'), caption: field('caption') ? Buffer.from(field('caption')!, 'latin1').toString('utf8') : undefined });
   });
   tg.post('/bot:token/:method', async (req, reply) => {
     const { method } = req.params as { method: string };
@@ -129,8 +129,11 @@ describe("to'liq oqim: bot → kamera → raqam", () => {
     expect(r.statusCode).toBe(401);
   });
   it("ro'yxatdan o'tish: ism → telefon (faqat o'z kontakti)", async () => {
+    tgCalls = [];
     await bot({ text: '/start' }, secret);
-    expect(lastText()).toContain('Aziz');
+    expect(JSON.stringify(tgCalls.map((c) => c.body))).toContain('Aziz');
+    // faqat bitta tugma: «Konkursda qatnashish»
+    expect(JSON.stringify(tgCalls.at(-1)?.body.reply_markup)).toBe(JSON.stringify({ keyboard: [[{ text: '🎁 Konkursda qatnashish', style: 'success' }]], resize_keyboard: true, is_persistent: true }));
     await bot({ text: 'Konkursda qatnashish' }, secret);
     expect(lastText()).toContain('Ism va familiyangizni');
     await bot({ text: 'a' }, secret);
@@ -218,6 +221,13 @@ describe("to'liq oqim: bot → kamera → raqam", () => {
 
 describe('AI tekshiruv va ishtirokchini o‘chirish', () => {
   const initData = () => signInitData(tgUser, TOKEN);
+  /** K21: o'chirish ro'yxatni ham o'chiradi — qaytadan ro'yxatdan o'tish */
+  const reg = async () => {
+    const sec = (await ctx.settings.secrets()).webhookSecret;
+    await bot({ text: '🎁 Konkursda qatnashish' }, sec);
+    await bot({ text: 'Aziz Karimov' }, sec);
+    await bot({ contact: { phone_number: '998901234567', user_id: tgUser.id } }, sec);
+  };
   const shoot = async () => {
     const tok = (await app.inject({ method: 'POST', url: '/api/app/capture-token', headers: { 'x-init-data': initData() } })).json().token as string;
     return app.inject({ method: 'POST', url: '/api/app/photo', headers: { 'x-init-data': initData(), 'x-capture-token': tok, 'content-type': 'image/jpeg' },
@@ -243,6 +253,15 @@ describe('AI tekshiruv va ishtirokchini o‘chirish', () => {
     expect((await smy('DELETE', `/participants/${first.id}?notify=1`)).statusCode).toBe(200);
     expect(lastText()).toContain("o'chirildi");
     expect((await smy('GET', `/participants/${first.id}`)).statusCode).toBe(404);
+    // K21: saqlash kanalidagi rasm xabari ham o'chirildi
+    expect(tgCalls.some((c) => c.method === 'deleteMessage' && String(c.body.chat_id) === '-100123')).toBe(true);
+    // ro'yxat ham o'chdi → qaytadan ism va telefon so'raladi
+    const sec = (await ctx.settings.secrets()).webhookSecret;
+    await bot({ text: '🎁 Konkursda qatnashish' }, sec);
+    expect(lastText()).toContain('Ism va familiyangizni');
+    await bot({ text: 'Aziz Karimov' }, sec);
+    await bot({ contact: { phone_number: '998901234567', user_id: tgUser.id } }, sec);
+    expect(JSON.stringify(tgCalls.at(-1)?.body.reply_markup)).toContain('/app/');
     // boshqa narsa → rad etiladi, raqam berilmaydi
     gemini = { verdict: 'other', confidence: 0.9, reason: 'Boshqa brend' };
     const bad = await shoot();
@@ -262,6 +281,7 @@ describe('AI tekshiruv va ishtirokchini o‘chirish', () => {
     expect(pp).toMatchObject({ status: 'suspicious' });
     expect(pp.ai.reason).toContain('Sifatsiz');
     await smy('DELETE', `/participants/${pp.id}`);
+    await reg();
     // ishonch past → qabul, lekin shubhali
     gemini = { verdict: 'barff', confidence: 0.4, reason: 'aniq emas' };
     const unsure = await shoot();
@@ -270,6 +290,7 @@ describe('AI tekshiruv va ishtirokchini o‘chirish', () => {
     expect(p2).toMatchObject({ status: 'suspicious', ai: { verdict: 'barff', confidence: 0.4 } });
     // yana o'chirib, AI ishlamay qolsa — to'xtatmaydi, shubhali qiladi
     await smy('DELETE', `/participants/${p2.id}`);
+    await reg();
     gemini = 'down';
     const down = await shoot();
     expect(down.statusCode).toBe(200);
@@ -277,6 +298,7 @@ describe('AI tekshiruv va ishtirokchini o‘chirish', () => {
     expect(p3).toMatchObject({ status: 'suspicious', ai: { verdict: 'error' } });
     // AI o'chirilsa — chaqirilmaydi
     await smy('DELETE', `/participants/${p3.id}`);
+    await reg();
     await smy('PUT', '/settings', { aiMode: 'off' });
     const before = geminiCalls;
     gemini = { verdict: 'none', confidence: 0.99, reason: '' };
@@ -347,16 +369,13 @@ describe('K15/K17: obuna shartlari, chipta, rangli tugmalar', () => {
   it('ro‘yxat → rasm → obuna tugmalari → «Obuna bo‘ldim» → chipta', async () => {
     tgCalls = [];
     await say({ text: '/start' });
-    const menu = tgCalls.find((c) => JSON.stringify(c.body.reply_markup ?? '').includes('"keyboard"'))!;
-    const kb = typeof menu.body.reply_markup === 'string' ? menu.body.reply_markup : JSON.stringify(menu.body.reply_markup);
-    expect(kb).toContain('"style":"success"');
-    expect(kb).toContain('🎁 Konkursda qatnashish');
-    expect(kb).toContain('📣 Sahifalar');
-    expect(kb).toContain('"resize_keyboard":true'); // ixcham
-    // /start — sahifalar tugmalari ham
-    expect(JSON.stringify(toU2().map((c) => c.body))).toContain('https://instagram.com/barff');
+    const kbs = () => toU2().filter((c) => JSON.stringify(c.body.reply_markup ?? '').includes('keyboard'));
+    // har qadamda faqat BITTA tugma
+    const one = (c: Call | undefined) => { const k = JSON.parse(JSON.stringify(c?.body.reply_markup ?? {})) as { keyboard?: unknown[][] }; return k.keyboard?.flat().length ?? 0; };
+    expect(kbs().every((c) => one(c) <= 1)).toBe(true);
+    expect(JSON.stringify(kbs().at(-1)?.body.reply_markup)).toContain('🎁 Konkursda qatnashish');
     tgCalls = [];
-    await say({ text: '📣 Sahifalarimiz' });
+    await say({ text: '/socials' });
     expect(lastText()).toContain('BARFF sahifalari');
     expect(JSON.stringify(toU2().at(-1)?.body.reply_markup)).toContain('https://youtube.com/@barff');
     // obuna endi rasmdan keyin — avval ism va telefon
@@ -374,37 +393,47 @@ describe('K15/K17: obuna shartlari, chipta, rangli tugmalar', () => {
     expect(r.json().code).toBeNull(); // raqam chipta bilan keyin
     expect(r.json().subscribe.links.map((l: { kind: string }) => l.kind)).toEqual(['telegram', 'instagram', 'youtube']);
     expect((await app.inject({ url: '/api/app/me', headers: { 'x-init-data': init2() } })).json()).toMatchObject({ status: 'subscribe' });
-    // navbat: rasm saqlanadi, chipta o'rniga obuna tugmalari
+    // navbat: rasm saqlanadi → faqat bitta «🎫 Chiptani olish» tugmasi
     tgCalls = [];
     expect(await processPhotos(ctx)).toBeGreaterThanOrEqual(1);
+    expect(JSON.stringify(toU2().at(-1)?.body.reply_markup)).toBe(JSON.stringify({ keyboard: [[{ text: '🎫 Chiptani olish', style: 'success' }]], resize_keyboard: true, is_persistent: true }));
+    expect(JSON.stringify(toU2().map((c) => c.body))).not.toContain('https://t.me/barff_uz');
+    expect(toU2().some((c) => c.method === 'sendPhoto')).toBe(false);
+    // «Chiptani olish» → sahifalar tugmalari + «Obuna bo'ldim — chiptani olish»
+    tgCalls = [];
+    await say({ text: '🎫 Chiptani olish' });
     const links = JSON.stringify(toU2().map((c) => c.body));
     expect(links).toContain('https://t.me/barff_uz');
     expect(links).toContain('https://instagram.com/barff');
     expect(links).toContain('https://youtube.com/@barff');
-    expect(links).toContain("✅ Obuna bo'ldim");
-    expect(toU2().some((c) => c.method === 'sendPhoto')).toBe(false);
-    // Mini App yopilgan bo'lsa ham — botda «Konkursda qatnashish» obuna tugmalarini qayta chiqaradi
+    expect(JSON.stringify(toU2().at(-1)?.body.reply_markup)).toContain("✅ Obuna bo'ldim — chiptani olish");
+    // boshqa yozuv — hozirgi qadam eslatiladi (bitta tugma)
     tgCalls = [];
-    await say({ text: '🎁 Konkursda qatnashish' });
-    expect(JSON.stringify(toU2().map((c) => c.body))).toContain('https://t.me/barff_uz');
-    expect(tgCalls.filter((c) => c.method === 'deleteMessage')).toHaveLength(2); // eski obuna xabarlari almashtirildi
+    await say({ text: 'salom' });
+    expect(JSON.stringify(toU2().at(-1)?.body.reply_markup)).toContain('🎫 Chiptani olish');
     // Telegram kanalga obuna bo'lmagan — chipta yo'q
     memberStatus = 'left';
     const no = await app.inject({ method: 'POST', url: '/api/app/subscribed', headers: { 'x-init-data': init2() } });
     expect(no.statusCode).toBe(409);
     expect(no.json().error).toBe('not_member');
-    await say({ text: "✅ Obuna bo'ldim" });
+    await say({ text: "✅ Obuna bo'ldim — chiptani olish" });
     expect(lastText()).toContain("obuna bo'lmagansiz");
     expect(tgCalls.some((c) => c.method === 'getChatMember' && c.body.chat_id === '@barff_uz')).toBe(true);
     // obuna bo'ldi → chipta (rasm) raqam bilan
     memberStatus = 'member';
     tgCalls = [];
-    await say({ text: "✅ Obuna bo'ldim" });
+    await say({ text: "✅ Obuna bo'ldim — chiptani olish" });
     const ticket = toU2().find((c) => c.method === 'sendPhoto');
     expect(ticket, JSON.stringify(tgCalls)).toBeTruthy();
     expect(String(ticket!.body.caption)).toMatch(/BARFF-\d{6}/);
     // obuna tugmalari bo'lgan xabarlar o'chirildi
-    expect(tgCalls.filter((c) => c.method === 'deleteMessage' && String(c.body.chat_id) === String(u2.id))).toHaveLength(2);
+    expect(tgCalls.filter((c) => c.method === 'deleteMessage' && String(c.body.chat_id) === String(u2.id)).length).toBeGreaterThanOrEqual(1);
+    // chipta bilan klaviatura olib tashlandi — tugmalar boshqa ko'rinmaydi
+    expect(JSON.stringify(ticket!.body.reply_markup)).toContain('remove_keyboard');
+    tgCalls = [];
+    await say({ text: "✅ Obuna bo'ldim — chiptani olish" });
+    expect(lastText()).toContain('allaqachon');
+    expect(toU2().some((c) => c.method === 'sendPhoto')).toBe(false);
     const me = (await app.inject({ url: '/api/app/me', headers: { 'x-init-data': init2() } })).json();
     expect(me).toMatchObject({ status: 'participant' });
     // qayta bosish — chipta ikkinchi marta yuborilmaydi
@@ -416,7 +445,10 @@ describe('K15/K17: obuna shartlari, chipta, rangli tugmalar', () => {
   it('eski Telegram server `style` ni tanimasa — xabar rangsiz qayta yuboriladi', async () => {
     rejectStyle = true;
     tgCalls = [];
-    await say({ text: 'Bekor qilish' });
+    const secret = (await ctx.settings.secrets()).webhookSecret;
+    const fresh = { id: 5550099, first_name: 'Yangi' };
+    await app.inject({ method: 'POST', url: '/tg/webhook', headers: { 'x-telegram-bot-api-secret-token': secret, 'content-type': 'application/json' },
+      payload: JSON.stringify({ update_id: upd++, message: { message_id: upd, chat: { id: fresh.id, type: 'private' }, from: fresh, date: 1, text: 'Bekor qilish' } }) });
     const sent = tgCalls.filter((c) => c.method === 'sendMessage');
     expect(sent).toHaveLength(2);
     expect(JSON.stringify(sent[1]?.body.reply_markup)).not.toContain('style');

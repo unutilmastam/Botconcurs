@@ -7,7 +7,7 @@ import { TgError } from './telegram/api.js';
 import { T } from './bot/texts.js';
 import { mainKeyboard } from './bot/handler.js';
 import { subsOk } from './subs.js';
-import { askSubsForTicket, sendTicket } from './ticket.js';
+import { promptTicket, sendTicket } from './ticket.js';
 import type { UserRow } from './users.js';
 
 /**
@@ -71,7 +71,7 @@ export async function processPhotos(ctx: Ctx, limit = 5): Promise<number> {
       try {
         const user = await one<UserRow>(ctx.db, 'SELECT * FROM users WHERE tg_id = ?', [j.tg_id]);
         if (user && (await subsOk(ctx, s, user))) await sendTicket(ctx, j.participant_id, raw);
-        else await askSubsForTicket(ctx, j.tg_id);
+        else await promptTicket(ctx, j.tg_id);
       } catch (e) {
         if (!(e instanceof TgError && (e.code === 403 || e.code === 400))) throw e;
         if (e.code === 403) await run(ctx.db, 'UPDATE users SET bot_blocked = 1 WHERE tg_id = ?', [j.tg_id]);
