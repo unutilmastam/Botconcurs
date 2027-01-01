@@ -9,10 +9,12 @@ import { participantCode } from './lib/phone.js';
 import { contestOpen } from './settings.js';
 import type { UserRow } from './users.js';
 import { participantOf } from './users.js';
-import { subsOk } from './subs.js';
+import { markSubs, subsConfigured, subsLinks, subsOk, tgMember, type SubLink } from './subs.js';
+import { sendTicket } from './ticket.js';
 
 export type AppState =
-  | { status: 'not_registered' | 'closed' | 'paused' | 'banned' | 'subscribe'; title: string; message?: string }
+  | { status: 'not_registered' | 'closed' | 'paused' | 'banned'; title: string; message?: string }
+  | { status: 'subscribe'; title: string; name: string; message: string; links: SubLink[] }
   | { status: 'ready'; title: string; name: string }
   | { status: 'participant'; title: string; name: string; code: string; createdAt: string; cancelled: boolean };
 
@@ -22,12 +24,13 @@ export async function appState(ctx: Ctx, user: UserRow | null): Promise<AppState
   if (!user || !user.registered_at || !user.phone) return { status: 'not_registered', title };
   if (user.banned) return { status: 'banned', title };
   const p = await participantOf(ctx.db, user.id);
+  // K17: rasm yuborilgan, lekin obuna bo'lmagan — chipta (raqam) obunadan keyin
+  if (p && p.status !== 'cancelled' && !p.ticket_sent_at && !(await subsOk(ctx, s, user)))
+    return { status: 'subscribe', title, name: user.full_name ?? '', message: s.subText, links: subsLinks(s) };
   if (p) return { status: 'participant', title, name: user.full_name ?? '', code: p.code, createdAt: new Date(p.created_at).toISOString(), cancelled: p.status === 'cancelled' };
   const open = contestOpen(s);
   if (open === 'paused') return { status: 'paused', title, message: s.pausedText };
   if (open !== 'open') return { status: 'closed', title, message: s.closedText };
-  // K15: obuna shartlari bajarilmagan — Mini App'da ham rasm qabul qilinmaydi
-  if (!(await subsOk(ctx, s, user))) return { status: 'subscribe', title, message: s.subText };
   return { status: 'ready', title, name: user.full_name ?? '' };
 }
 
@@ -41,7 +44,7 @@ export async function issueCaptureToken(ctx: Ctx, user: UserRow): Promise<string
 }
 
 export type SubmitResult =
-  | { ok: true; code: string; createdAt: string; suspicious: boolean }
+  | { ok: true; code: string; createdAt: string; suspicious: boolean; subscribe: SubLink[] | null; subText: string }
   | { ok: false; error: 'not_registered' | 'closed' | 'paused' | 'banned' | 'subscribe' | 'token' | 'already' | 'screen' | 'not_barff' | 'duplicate' | 'too_many' | ImageError['code']; code?: string; message?: string };
 
 type Inspected = { analyzed: Awaited<ReturnType<typeof analyze>>; score: number; suspicious: boolean; digest: string; ai: ProductVerdict | null; aiUsed: boolean };
@@ -96,6 +99,7 @@ async function inspect(ctx: Ctx, user: UserRow, body: Buffer): Promise<Inspected
 async function guard(ctx: Ctx, user: UserRow): Promise<Fail | null> {
   const st = await appState(ctx, user);
   if (st.status === 'participant') return { ok: false, error: 'already', code: st.code };
+  if (st.status === 'subscribe') return { ok: false, error: 'already' };
   if (st.status !== 'ready') return { ok: false, error: st.status };
   const rej = await one<{ n: number }>(ctx.db, 'SELECT COUNT(*) AS n FROM photo_rejections WHERE user_id = ? AND created_at > UTC_TIMESTAMP(3) - INTERVAL 1 HOUR', [user.id]);
   if ((rej?.n ?? 0) >= 15) return { ok: false, error: 'too_many' };
@@ -167,10 +171,26 @@ export async function submitPhoto(ctx: Ctx, user: UserRow, captureToken: string,
     });
     if ('already' in out) { await unlink(file).catch(() => undefined); return { ok: false, error: 'already', code: out.already }; }
     ctx.kick();
-    return { ok: true, code: out.code, createdAt: out.createdAt, suspicious };
+    const need = !(await subsOk(ctx, s, user));
+    return { ok: true, code: out.code, createdAt: out.createdAt, suspicious, subscribe: need ? subsLinks(s) : null, subText: s.subText };
   } catch (e) {
     await unlink(file).catch(() => undefined);
     if ((e as { code?: string }).code === 'ER_DUP_ENTRY') return { ok: false, error: 'duplicate' };
     throw e;
   }
+}
+
+export type SubscribedResult =
+  | { ok: true; code: string | null; createdAt: string | null }
+  | { ok: false; error: 'not_member'; channel: string };
+
+/** K17: Mini App'dagi «Obuna bo'ldim» — Telegram obunasi tekshiriladi, chipta botga yuboriladi. */
+export async function confirmSubs(ctx: Ctx, user: UserRow): Promise<SubscribedResult> {
+  const s = await ctx.settings.get();
+  if (subsConfigured(s) && (await tgMember(ctx, s, user.tg_id, true)) === false) return { ok: false, error: 'not_member', channel: s.subTelegram ?? '' };
+  await markSubs(ctx, user.id);
+  const p = await participantOf(ctx.db, user.id);
+  if (!p || p.status === 'cancelled') return { ok: true, code: null, createdAt: null };
+  await sendTicket(ctx, p.id).catch((e: unknown) => { ctx.log.warn({ err: String(e) }, 'chipta yuborilmadi'); });
+  return { ok: true, code: p.code, createdAt: new Date(p.created_at).toISOString() };
 }

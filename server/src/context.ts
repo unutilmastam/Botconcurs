@@ -2,6 +2,7 @@ import type { FastifyBaseLogger } from 'fastify';
 import type { Config } from './config.js';
 import type { Db } from './db.js';
 import { Watermarker } from './image/process.js';
+import { TicketMaker } from './image/ticket.js';
 import { Settings } from './settings.js';
 import { TgApi } from './telegram/api.js';
 
@@ -11,6 +12,8 @@ export type Ctx = {
   settings: Settings;
   assetsDir: string;
   wm: Watermarker;
+  /** K17: chipta rasmi */
+  ticket: TicketMaker;
   log: FastifyBaseLogger;
   /** Bot tokeni ulangan bo'lsa — Telegram klienti. */
   tg(): Promise<TgApi | null>;
@@ -24,6 +27,7 @@ export function makeCtx(cfg: Config, db: Db, log: FastifyBaseLogger, assetsDir: 
   const ctx: Ctx = {
     cfg, db, settings, log, assetsDir,
     wm: new Watermarker(assetsDir),
+    ticket: new TicketMaker(assetsDir),
     async tg() {
       const { botToken } = await settings.secrets();
       if (!botToken) return null;

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ApiError, checkPhoto, errText, getCaptureToken, getMe, sendPhoto, type AppState } from './api';
+import { ApiError, checkPhoto, confirmSubs, errText, getCaptureToken, getMe, sendPhoto, type AppState, type SubLink } from './api';
 import { Camera } from './Camera';
-import { IAlert, IArrow, IBox, ICamera, ICheck, IClose, IRetake, IScan, IScreen, ISpark } from './icons';
-import { closeApp, haptic } from './tg';
+import { IAlert, IArrow, IBox, ICamera, ICheck, IClose, IInstagram, IRetake, IScan, IScreen, ISpark, ITelegram, ITicket, IYoutube } from './icons';
+import { closeApp, haptic, openUrl } from './tg';
 
 /** K14: rasm holati — tekshirilmoqda → o'tdi (yuborish) yoki rad etildi (qayta olish). */
 type Phase = 'idle' | 'checking' | 'passed' | 'rejected' | 'sending';
@@ -18,7 +18,8 @@ type View =
   | { k: 'camera' }
   | { k: 'camerr'; kind: 'denied' | 'nocam' | 'other' }
   | { k: 'preview'; blob: Blob; url: string; phase: Phase; err?: string }
-  | { k: 'done'; code: string; url: string | null; at: string };
+  | { k: 'subs'; links: SubLink[]; text: string; url: string | null; at: string }
+  | { k: 'done'; code: string; url: string | null; at: string; ticket?: boolean };
 
 const fmt = (iso: string) => {
   const d = new Date(new Date(iso).getTime() + 5 * 3600_000);
@@ -36,7 +37,7 @@ export function App() {
       ? { k: 'info', title: 'Ishtirok bekor qilingan', msg: `Raqam: ${s.code}. Batafsil ma'lumot botda.` }
       : { k: 'done', code: s.code, url: null, at: s.createdAt });
     else if (s.status === 'not_registered') setView({ k: 'info', title: "Avval ro'yxatdan o'ting", msg: "Botga qayting va «Konkursda qatnashish» tugmasini bosib, ism va telefon raqamingizni yuboring." });
-    else if (s.status === 'subscribe') setView({ k: 'info', title: "Avval obuna bo'ling", msg: `${s.message ?? ''} Botga qayting va «Obuna bo'ldim» tugmasini bosing.`.trim() });
+    else if (s.status === 'subscribe') setView({ k: 'subs', links: s.links, text: s.message, url: null, at: new Date().toISOString() });
     else setView({ k: 'info', title: s.status === 'banned' ? 'Qatnashib bo‘lmaydi' : 'Konkurs faol emas', msg: s.message ?? errText(new ApiError(0, s.status)) });
   };
 
@@ -100,7 +101,9 @@ export function App() {
       token.current = null;
       const r = await sendPhoto(cur.blob, t);
       haptic('success');
-      setView({ k: 'done', code: r.code, url: cur.url, at: r.createdAt });
+      // K17: chipta uchun avval obuna
+      if (r.subscribe || !r.code) setView({ k: 'subs', links: r.subscribe?.links ?? [], text: r.subscribe?.text ?? '', url: cur.url, at: r.createdAt });
+      else setView({ k: 'done', code: r.code, url: cur.url, at: r.createdAt, ticket: true });
     } catch (e) {
       haptic('error');
       if (stateErr(e)) { load(); return; }
@@ -142,12 +145,14 @@ export function App() {
       return <div className="screen black"><Camera onShot={onShot} onError={onCamErr} /></div>;
     case 'preview':
       return <Preview v={view} onCheck={() => void check()} onSend={() => void submit()} onRetake={retake} />;
+    case 'subs':
+      return <Subs v={view} onDone={(code, at) => { haptic('success'); if (code) setView({ k: 'done', code, url: view.url, at: at ?? view.at, ticket: true }); else load(); }} />;
     case 'done':
       return (
         <div className="screen ok">
           <span className="conf c1" /><span className="conf c2" /><span className="conf c3" /><span className="conf c4" />
           <div className="big"><span><ICheck size={40} color="#fff" sw={3} /></span></div>
-          <h2>Siz ishtirokchisiz!</h2>
+          <h2>{view.ticket ? 'Chiptangiz tayyor!' : 'Siz ishtirokchisiz!'}</h2>
           <p className="s2">Rasmingiz qabul qilindi. G'oliblar konkurs oxirida e'lon qilinadi.</p>
           <div className="card">
             <small>ISHTIROKCHI RAQAMINGIZ</small>
@@ -158,12 +163,68 @@ export function App() {
                 <div className="wmb"><img src={`${import.meta.env.BASE_URL}logo-w.png`} alt="" /><div><b>{view.code}</b><span>{fmt(view.at)} · jonli kamera</span></div></div>
               </div>
             )}
-            {!view.url && <p className="cardnote">Belgi qo'yilgan rasmingiz botga yuborilgan.</p>}
+            {view.ticket
+              ? <p className="cardnote tk"><ITicket size={18} color="var(--g700)" sw={2.2} />Raqamli chiptangiz botga yuborildi.</p>
+              : !view.url && <p className="cardnote">Belgi qo'yilgan rasmingiz botga yuborilgan.</p>}
           </div>
           <div className="okb"><button className="b2 p" onClick={closeApp}>Botga qaytish</button></div>
         </div>
       );
   }
+}
+
+const NET: Record<SubLink['kind'], { name: string; hint: string; cls: string; Icon: (p: { size?: number }) => React.ReactElement }> = {
+  telegram: { name: 'Telegram kanal', hint: 'Kanalga «Obuna bo‘lish»', cls: 'tgm', Icon: ITelegram },
+  instagram: { name: 'Instagram', hint: 'Sahifaga «Obuna bo‘lish»', cls: 'ins', Icon: IInstagram },
+  youtube: { name: 'YouTube', hint: 'Kanalga «Obuna bo‘lish»', cls: 'ytb', Icon: IYoutube },
+};
+
+/** K17: chipta uchun obuna — har bir sahifa tugmasi, hammasi ochilgach «Obuna bo'ldim». */
+function Subs({ v, onDone }: { v: Extract<View, { k: 'subs' }>; onDone: (code: string | null, at: string | null) => void }) {
+  const [opened, setOpened] = useState<Set<string>>(() => new Set());
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const all = v.links.every((l) => opened.has(l.kind));
+  const confirm = async () => {
+    setBusy(true); setErr('');
+    try {
+      const r = await confirmSubs();
+      onDone(r.code, r.createdAt);
+    } catch (e) {
+      haptic('error');
+      setErr(errText(e));
+    } finally { setBusy(false); }
+  };
+  return (
+    <div className="screen dark subs">
+      <div className="subsin">
+        <div className="tkic"><ITicket size={38} color="#fff" sw={2} /></div>
+        <h2>Chiptangizni oling</h2>
+        <p className="s2">{v.text || "Konkurs chiptasini olish uchun quyidagi sahifalarimizga obuna bo'ling."}</p>
+        <div className="nets">
+          {v.links.map((l, i) => {
+            const n = NET[l.kind];
+            const done = opened.has(l.kind);
+            return (
+              <button key={l.kind} className={`net ${n.cls}${done ? ' on' : ''}`} style={{ animationDelay: `${i * 0.08}s` }}
+                onClick={() => { haptic('light'); setOpened((o) => new Set(o).add(l.kind)); openUrl(l.url); }}>
+                <span className="nic"><n.Icon size={26} /></span>
+                <span className="ntx"><b>{n.name}</b><small>{done ? 'Ochildi' : n.hint}</small></span>
+                <span className="nst">{done ? <ICheck size={18} color="#fff" sw={3} /> : <IArrow size={18} color="#fff" sw={2.6} />}</span>
+              </button>
+            );
+          })}
+        </div>
+        {err && <div className="err" role="alert">{err}</div>}
+      </div>
+      <div className="okb">
+        <button className="b2 p glow" disabled={!all || busy} onClick={() => void confirm()}>
+          {busy ? <><span className="spin sm" />Tekshirilmoqda</> : <><ICheck size={18} color="#fff" sw={3} />Obuna bo'ldim — chiptani olish</>}
+        </button>
+        {!all && <p className="subsh">Avval hamma sahifani ochib, obuna bo'ling</p>}
+      </div>
+    </div>
+  );
 }
 
 /** K14: tekshiruv sahnasi — skaner, zarrachalar; natija: o'tdi (yashil nishon) yoki rad etildi (qizil, sabab). */

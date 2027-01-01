@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Ctx } from '../context.js';
-import { appState, checkPhoto, issueCaptureToken, submitPhoto } from '../participation.js';
+import { appState, checkPhoto, confirmSubs, issueCaptureToken, submitPhoto } from '../participation.js';
 import { MAX_UPLOAD_BYTES } from '../image/process.js';
 import { validateInitData } from '../telegram/initdata.js';
 import { upsertUser } from '../users.js';
@@ -63,8 +63,19 @@ export function appRoutes(app: FastifyInstance, ctx: Ctx): void {
     if (!Buffer.isBuffer(req.body)) return reply.code(415).send({ error: 'bad_type' });
     const tok = req.headers['x-capture-token'];
     const r = await submitPhoto(ctx, u, typeof tok === 'string' ? tok : '', req.body);
-    if (r.ok) return { code: r.code, createdAt: r.createdAt };
+    // K17: obuna kerak bo'lsa — raqam chipta bilan keyin beriladi
+    if (r.ok) return r.subscribe ? { code: null, createdAt: r.createdAt, subscribe: { links: r.subscribe, text: r.subText } } : { code: r.code, createdAt: r.createdAt, subscribe: null };
     const status = r.error === 'already' ? 409 : r.error === 'too_many' ? 429 : r.error === 'token' ? 403 : 422;
     return reply.code(status).send({ error: r.error, code: r.code, message: r.message });
+  });
+
+  /** K17: «Obuna bo'ldim» — tekshirib, chiptani botga yuboradi. */
+  app.post('/api/app/subscribed', async (req, reply) => {
+    const u = await auth(req);
+    if (u === 'limited') return reply.code(429).send({ error: 'too_many' });
+    if (!u) return reply.code(401).send({ error: 'auth' });
+    const r = await confirmSubs(ctx, u);
+    if (!r.ok) return reply.code(409).send({ error: r.error, channel: r.channel });
+    return { code: r.code, createdAt: r.createdAt };
   });
 }

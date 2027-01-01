@@ -6,6 +6,8 @@ type WebApp = {
   ready(): void;
   expand(): void;
   close(): void;
+  openLink?(url: string): void;
+  openTelegramLink?(url: string): void;
   setHeaderColor?(c: string): void;
   setBackgroundColor?(c: string): void;
   disableVerticalSwipes?(): void;
@@ -31,3 +33,10 @@ export const haptic = (k: 'light' | 'medium' | 'success' | 'error'): void => {
   if (k === 'success' || k === 'error') h.notificationOccurred(k); else h.impactOccurred(k);
 };
 export const closeApp = (): void => { const w = tg(); if (w) w.close(); else window.history.back(); };
+/** K17: tashqi havola — Telegram ichida (t.me) yoki brauzerda. */
+export const openUrl = (url: string): void => {
+  const w = tg();
+  if (url.startsWith('https://t.me/') && w?.openTelegramLink) w.openTelegramLink(url);
+  else if (w?.openLink) w.openLink(url);
+  else window.open(url, '_blank', 'noopener');
+};

@@ -7,7 +7,7 @@ export type UserRow = {
   /** K15: obuna shartlarini tasdiqlagan vaqt. */
   subs_ok_at?: Date | null;
 };
-export type ParticipantRow = { id: number; user_id: number; seq: number; code: string; status: 'active' | 'suspicious' | 'cancelled'; created_at: Date; note: string | null };
+export type ParticipantRow = { id: number; user_id: number; seq: number; code: string; status: 'active' | 'suspicious' | 'cancelled'; created_at: Date; note: string | null; ticket_sent_at?: Date | null };
 
 export type TgFrom = { id: number; username?: string; first_name?: string; last_name?: string; language_code?: string };
 

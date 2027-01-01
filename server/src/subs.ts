@@ -50,3 +50,13 @@ export function subsButtons(s: PublicSettings) {
   if (s.subYoutube) rows.push([{ text: 'YouTube', url: s.subYoutube }]);
   return { inline_keyboard: rows };
 }
+
+export type SubLink = { kind: 'telegram' | 'instagram' | 'youtube'; url: string };
+/** Mini App uchun havolalar. */
+export function subsLinks(s: PublicSettings): SubLink[] {
+  const out: SubLink[] = [];
+  if (s.subTelegram) out.push({ kind: 'telegram', url: `https://t.me/${s.subTelegram.slice(1)}` });
+  if (s.subInstagram) out.push({ kind: 'instagram', url: s.subInstagram });
+  if (s.subYoutube) out.push({ kind: 'youtube', url: s.subYoutube });
+  return out;
+}

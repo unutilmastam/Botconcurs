@@ -6,6 +6,9 @@ import { fmtTashkent } from './lib/time.js';
 import { TgError } from './telegram/api.js';
 import { T } from './bot/texts.js';
 import { mainKeyboard } from './bot/handler.js';
+import { subsOk } from './subs.js';
+import { askSubsForTicket, sendTicket } from './ticket.js';
+import type { UserRow } from './users.js';
 
 /**
  * Navbat: rasmga belgi qo'yish → Telegram saqlash kanaliga yuborish → file_id/message_id ni yozish →
@@ -44,28 +47,31 @@ export async function processPhotos(ctx: Ctx, limit = 5): Promise<number> {
     const lease = await run(ctx.db, 'UPDATE photos SET next_try_at = UTC_TIMESTAMP(3) + INTERVAL 3 MINUTE WHERE id = ? AND next_try_at <= UTC_TIMESTAMP(3)', [j.id]);
     if (lease.affectedRows !== 1) continue;
     try {
-      let fileId = j.telegram_file_id;
+      let raw: Buffer | null = null;
       if (j.status === 'queued') {
         if (!s.storageChannels.length) { await delay(ctx, j.id, 60, 'Saqlash kanali sozlanmagan'); continue; }
         const ch = pickChannel(s.storageChannels, Date.now());
         if (!ch) { await delay(ctx, j.id, 15, null); continue; }
         if (!j.tmp_path) throw new Error('vaqtinchalik fayl yo‘q');
-        const img = await Jimp.read(await readFile(j.tmp_path));
+        raw = await readFile(j.tmp_path);
+        const img = await Jimp.read(raw);
         const marked = await ctx.wm.apply(img, j.code, fmtTashkent(new Date(j.created_at)));
         sentLog.get(ch)!.push(Date.now());
         const msg = await tg.sendPhotoFile(ch, marked.jpeg, `<b>${j.code}</b>\n${fmtTashkent(new Date(j.created_at))}`);
         const best = msg.photo?.[msg.photo.length - 1];
         if (!best) throw new Error('Telegram rasm qaytarmadi');
-        fileId = best.file_id;
+        const fileId = best.file_id;
         await run(ctx.db,
           `UPDATE photos SET status = 'stored', storage_channel_id = ?, telegram_file_id = ?, telegram_message_id = ?, stored_at = UTC_TIMESTAMP(3),
              tmp_path = NULL, last_error = NULL, next_try_at = UTC_TIMESTAMP(3) WHERE id = ?`,
           [String(msg.chat.id), fileId, msg.message_id, j.id]);
         await unlink(j.tmp_path).catch(() => undefined);
       }
-      // ishtirokchiga belgi qo'yilgan rasm va raqam
+      // K17: obuna shartlari bajarilgan bo'lsa — chipta; aks holda chipta uchun obuna tugmalari
       try {
-        await tg.call('sendPhoto', { chat_id: j.tg_id, photo: fileId, caption: T.accepted(j.code, s.successText), parse_mode: 'HTML', reply_markup: mainKeyboard() });
+        const user = await one<UserRow>(ctx.db, 'SELECT * FROM users WHERE tg_id = ?', [j.tg_id]);
+        if (user && (await subsOk(ctx, s, user))) await sendTicket(ctx, j.participant_id, raw);
+        else await askSubsForTicket(ctx, j.tg_id);
       } catch (e) {
         if (!(e instanceof TgError && (e.code === 403 || e.code === 400))) throw e;
         if (e.code === 403) await run(ctx.db, 'UPDATE users SET bot_blocked = 1 WHERE tg_id = ?', [j.tg_id]);

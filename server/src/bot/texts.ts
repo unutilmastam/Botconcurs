@@ -32,9 +32,11 @@ export const BTN = Object.fromEntries(
 export const isBtn = (text: string, k: BtnKey): boolean => text === BTN[k] || text === LABEL[k];
 
 export const T = {
-  subsHint: "Obuna bo'lgach, pastdagi «✅ Obuna bo'ldim» tugmasini bosing.",
+  subsHint: "Hammasiga obuna bo'lgach, pastdagi «✅ Obuna bo'ldim» tugmasini bosing — shaxsiy raqamli chiptangiz darhol keladi.",
   notInChannel: (ch: string) => `Siz hali ${ch} kanaliga obuna bo'lmagansiz. Avval obuna bo'ling, so'ng yana «✅ Obuna bo'ldim» ni bosing.`,
   subsThanks: "Rahmat! Obuna shartlari bajarildi ✅",
+  ticketSoon: "Rahmat! Chiptangiz tayyorlanmoqda — bir necha soniyada shu yerga keladi 🎫",
+  subsForTicket: "🎫 <b>Rasmingiz qabul qilindi!</b>",
   askName: '<b>1 / 2</b>\nIsm va familiyangizni yozing:',
   badName: "Ism va familiyani to'g'ri yozing (masalan: Aziz Karimov).",
   askPhone: "<b>2 / 2</b>\nTelefon raqamingizni yuboring — pastdagi <b>«Raqamni yuborish»</b> tugmasini bosing.",

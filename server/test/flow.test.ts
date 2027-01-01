@@ -34,7 +34,11 @@ let rejectStyle = false;
 
 async function startMockTelegram(): Promise<string> {
   tg = Fastify();
-  tg.addContentTypeParser('multipart/form-data', { parseAs: 'buffer', bodyLimit: 20e6 }, (_r, b, d) => d(null, { multipart: (b as Buffer).length }));
+  tg.addContentTypeParser('multipart/form-data', { parseAs: 'buffer', bodyLimit: 20e6 }, (_r, b, d) => {
+    const txt = (b as Buffer).toString('latin1');
+    const field = (n: string) => new RegExp(`name="${n}"\\r\\n\\r\\n([\\s\\S]*?)\\r\\n--`).exec(txt)?.[1];
+    d(null, { multipart: (b as Buffer).length, chat_id: field('chat_id'), caption: field('caption') ? Buffer.from(field('caption')!, 'latin1').toString('utf8') : undefined });
+  });
   tg.post('/bot:token/:method', async (req, reply) => {
     const { method } = req.params as { method: string };
     const body = (req.body ?? {}) as Record<string, unknown>;
@@ -179,8 +183,8 @@ describe("to'liq oqim: bot → kamera → raqam", () => {
     tgCalls = [];
     expect(await processPhotos(ctx)).toBe(1);
     const sends = tgCalls.filter((c) => c.method === 'sendPhoto');
-    expect(sends).toHaveLength(2); // kanal (multipart) + ishtirokchi (file_id)
-    expect(sends[1]!.body.chat_id).toBe(tgUser.id);
+    expect(sends).toHaveLength(2); // kanal + ishtirokchiga chipta (K17: rasm)
+    expect(sends[1]!.body.chat_id).toBe(String(tgUser.id));
     expect(String(sends[1]!.body.caption)).toContain('BARFF-000001');
     const ph = (await db.query('SELECT status, tmp_path, telegram_file_id FROM photos'))[0] as { status: string; tmp_path: string | null; telegram_file_id: string }[];
     expect(ph[0]).toMatchObject({ status: 'stored', tmp_path: null });
@@ -325,50 +329,75 @@ describe("K14: sovg'alar", () => {
   });
 });
 
-describe('K15: obuna shartlari va rangli tugmalar', () => {
+describe('K15/K17: obuna shartlari, chipta, rangli tugmalar', () => {
   const u2 = { id: 5550077, first_name: 'Vali' };
+  const init2 = () => signInitData(u2, TOKEN);
   const say = async (message: Record<string, unknown>) => {
     const secret = (await ctx.settings.secrets()).webhookSecret;
     return app.inject({ method: 'POST', url: '/tg/webhook', headers: { 'x-telegram-bot-api-secret-token': secret, 'content-type': 'application/json' },
       payload: JSON.stringify({ update_id: upd++, message: { message_id: upd, chat: { id: u2.id, type: 'private' }, from: u2, date: 1, ...message } }) });
   };
+  const toU2 = () => tgCalls.filter((c) => String(c.body.chat_id) === String(u2.id));
   it('SMY manzillarni kiritadi; noto‘g‘ri havola — 400', async () => {
     expect((await smy('PUT', '/settings', { subInstagram: 'http://example.com/barff' })).statusCode).toBe(400);
     expect((await smy('PUT', '/settings', { subTelegram: 'barff' })).statusCode).toBe(400);
     const r = await smy('PUT', '/settings', { subTelegram: '@barff_uz', subInstagram: 'https://instagram.com/barff', subYoutube: 'https://youtube.com/@barff' });
     expect(r.statusCode, r.body).toBe(200);
   });
-  it('obuna bo‘lmaguncha qatnasha olmaydi; Telegram obunasi tekshiriladi', async () => {
+  it('ro‘yxat → rasm → obuna tugmalari → «Obuna bo‘ldim» → chipta', async () => {
+    tgCalls = [];
     await say({ text: '/start' });
     const menu = tgCalls.find((c) => JSON.stringify(c.body.reply_markup ?? '').includes('"keyboard"'))!;
     const kb = typeof menu.body.reply_markup === 'string' ? menu.body.reply_markup : JSON.stringify(menu.body.reply_markup);
     expect(kb).toContain('"style":"success"');
     expect(kb).toContain('🎁 Konkursda qatnashish');
-    tgCalls = [];
+    // obuna endi rasmdan keyin — avval ism va telefon
     await say({ text: '🎁 Konkursda qatnashish' });
-    const msgs = tgCalls.filter((c) => c.method === 'sendMessage');
-    const links = JSON.stringify(msgs[0]?.body.reply_markup);
+    expect(lastText()).toContain('Ism va familiyangizni');
+    await say({ text: 'Vali Aliyev' });
+    await say({ contact: { phone_number: '998901112233', user_id: u2.id } });
+    // rasm (boshqa rasm — takror emas)
+    gemini = { verdict: 'barff', confidence: 0.95, reason: 'BARFF shishasi' };
+    const img = await Jimp.read(readFileSync(join(__dirname, 'fixtures', 'live.jpg')));
+    const photo = await img.flip({ horizontal: true, vertical: false }).getBuffer('image/jpeg', { quality: 90 });
+    const tok = (await app.inject({ method: 'POST', url: '/api/app/capture-token', headers: { 'x-init-data': init2() } })).json().token as string;
+    const r = await app.inject({ method: 'POST', url: '/api/app/photo', headers: { 'x-init-data': init2(), 'x-capture-token': tok, 'content-type': 'image/jpeg' }, payload: photo });
+    expect(r.statusCode, r.body).toBe(200);
+    expect(r.json().code).toBeNull(); // raqam chipta bilan keyin
+    expect(r.json().subscribe.links.map((l: { kind: string }) => l.kind)).toEqual(['telegram', 'instagram', 'youtube']);
+    expect((await app.inject({ url: '/api/app/me', headers: { 'x-init-data': init2() } })).json()).toMatchObject({ status: 'subscribe' });
+    // navbat: rasm saqlanadi, chipta o'rniga obuna tugmalari
+    tgCalls = [];
+    expect(await processPhotos(ctx)).toBeGreaterThanOrEqual(1);
+    const links = JSON.stringify(toU2().map((c) => c.body));
     expect(links).toContain('https://t.me/barff_uz');
     expect(links).toContain('https://instagram.com/barff');
     expect(links).toContain('https://youtube.com/@barff');
-    expect(JSON.stringify(msgs[1]?.body.reply_markup)).toContain("✅ Obuna bo'ldim");
+    expect(links).toContain("✅ Obuna bo'ldim");
+    expect(toU2().some((c) => c.method === 'sendPhoto')).toBe(false);
+    // Telegram kanalga obuna bo'lmagan — chipta yo'q
     memberStatus = 'left';
+    const no = await app.inject({ method: 'POST', url: '/api/app/subscribed', headers: { 'x-init-data': init2() } });
+    expect(no.statusCode).toBe(409);
+    expect(no.json().error).toBe('not_member');
     await say({ text: "✅ Obuna bo'ldim" });
     expect(lastText()).toContain("obuna bo'lmagansiz");
     expect(tgCalls.some((c) => c.method === 'getChatMember' && c.body.chat_id === '@barff_uz')).toBe(true);
+    // obuna bo'ldi → chipta (rasm) raqam bilan
     memberStatus = 'member';
-    await say({ text: "✅ Obuna bo'ldim" });
-    expect(tgCalls.map((c) => c.body.text).join('|')).toContain('Obuna shartlari bajarildi');
-    expect(lastText()).toContain('Ism va familiyangizni');
-    // kanaldan chiqib ketsa — yana so'raladi
-    await say({ text: 'Bekor qilish' });
-    memberStatus = 'left';
-    await new Promise((r) => setTimeout(r, 5));
     tgCalls = [];
-    await say({ text: 'Konkursda qatnashish' });
-    // kesh (60 s) tufayli hali a'zo deb hisoblanadi — ism so'raladi; bu kutilgan
-    expect(lastText()).toMatch(/Ism va familiyangizni|obuna/);
-  });
+    await say({ text: "✅ Obuna bo'ldim" });
+    const ticket = toU2().find((c) => c.method === 'sendPhoto');
+    expect(ticket, JSON.stringify(tgCalls)).toBeTruthy();
+    expect(String(ticket!.body.caption)).toMatch(/BARFF-\d{6}/);
+    const me = (await app.inject({ url: '/api/app/me', headers: { 'x-init-data': init2() } })).json();
+    expect(me).toMatchObject({ status: 'participant' });
+    // qayta bosish — chipta ikkinchi marta yuborilmaydi
+    tgCalls = [];
+    const again = await app.inject({ method: 'POST', url: '/api/app/subscribed', headers: { 'x-init-data': init2() } });
+    expect(again.json().code).toBe(me.code);
+    expect(toU2().some((c) => c.method === 'sendPhoto')).toBe(false);
+  }, 30_000);
   it('eski Telegram server `style` ni tanimasa — xabar rangsiz qayta yuboriladi', async () => {
     rejectStyle = true;
     tgCalls = [];

@@ -65,7 +65,7 @@ export const DEFAULTS: PublicSettings = {
   subTelegram: null,
   subInstagram: null,
   subYoutube: null,
-  subText: "Konkursda qatnashish uchun quyidagi sahifalarimizga obuna bo'ling, so'ng «Obuna bo'ldim» tugmasini bosing.",
+  subText: "Konkurs chiptasini olish uchun quyidagi sahifalarimizga obuna bo'ling.",
 };
 
 export type BotSecrets = { botToken: string | null; botUsername: string | null; webhookSecret: string; aiKey: string | null };

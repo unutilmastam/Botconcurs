@@ -1,7 +1,11 @@
 import { initData } from './tg';
 
+/** K17: obuna havolasi */
+export type SubLink = { kind: 'telegram' | 'instagram' | 'youtube'; url: string };
+
 export type AppState =
-  | { status: 'not_registered' | 'closed' | 'paused' | 'banned' | 'subscribe'; title: string; message?: string }
+  | { status: 'not_registered' | 'closed' | 'paused' | 'banned'; title: string; message?: string }
+  | { status: 'subscribe'; title: string; name: string; message: string; links: SubLink[] }
   | { status: 'ready'; title: string; name: string }
   | { status: 'participant'; title: string; name: string; code: string; createdAt: string; cancelled: boolean };
 
@@ -25,7 +29,10 @@ export const getCaptureToken = () => req<{ token: string }>('capture-token', { m
 export const checkPhoto = (blob: Blob, token: string) =>
   req<{ ok: true }>('check', { method: 'POST', body: blob, headers: { 'content-type': 'image/jpeg', 'x-capture-token': token } });
 export const sendPhoto = (blob: Blob, token: string) =>
-  req<{ code: string; createdAt: string }>('photo', { method: 'POST', body: blob, headers: { 'content-type': 'image/jpeg', 'x-capture-token': token } });
+  req<{ code: string | null; createdAt: string; subscribe: { links: SubLink[]; text: string } | null }>('photo', { method: 'POST', body: blob, headers: { 'content-type': 'image/jpeg', 'x-capture-token': token } });
+
+/** K17: «Obuna bo'ldim» — Telegram obunasi tekshiriladi, chipta botga yuboriladi. */
+export const confirmSubs = () => req<{ code: string | null; createdAt: string | null }>('subscribed', { method: 'POST' });
 
 /** Server xatolari — foydalanuvchiga tushunarli matn. */
 export const ERRORS: Record<string, string> = {
@@ -44,7 +51,7 @@ export const ERRORS: Record<string, string> = {
   paused: "Konkurs vaqtincha to'xtatilgan.",
   not_registered: "Avval botda ro'yxatdan o'ting.",
   banned: 'Kechirasiz, siz konkursda qatnasha olmaysiz.',
-  subscribe: "Avval botdagi sahifalarga obuna bo'ling va «Obuna bo'ldim» tugmasini bosing.",
+  not_member: "Siz hali Telegram kanalimizga obuna bo'lmagansiz. Obuna bo'lib, qayta bosing.",
   server: "Xatolik yuz berdi. Qayta urinib ko'ring.",
 };
 export const errText = (e: unknown): string => {

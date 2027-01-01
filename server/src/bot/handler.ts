@@ -8,8 +8,8 @@ import type { TgApi } from '../telegram/api.js';
 import type { TgFrom, UserRow } from '../users.js';
 import { participantOf, setState, upsertUser } from '../users.js';
 import { sendPrizes } from '../prizes.js';
-import type { PublicSettings } from '../settings.js';
-import { markSubs, subsButtons, subsConfigured, subsOk, tgMember } from '../subs.js';
+import { markSubs, subsButtons, subsConfigured, tgMember } from '../subs.js';
+import { sendTicket } from '../ticket.js';
 import { BTN, T, isBtn } from './texts.js';
 
 type Msg = {
@@ -43,7 +43,7 @@ const phoneKeyboard = () => ({
   one_time_keyboard: false,
 });
 const nameKeyboard = () => ({ keyboard: [[{ text: BTN.cancel, style: 'danger' }]], resize_keyboard: true });
-const subsKeyboard = () => ({
+export const subsKeyboard = () => ({
   keyboard: [[{ text: BTN.subscribed, style: 'success' }], [{ text: BTN.cancel, style: 'danger' }]],
   resize_keyboard: true,
 });
@@ -109,11 +109,18 @@ export async function handleUpdate(ctx: Ctx, tg: TgApi, u: Update): Promise<void
   if (isBtn(text, 'mine')) { await showMine(ctx, user, send); return; }
   if (isBtn(text, 'join') || text === '/join') { await join(ctx, user, send); return; }
   if (isBtn(text, 'subscribed')) {
-    if (!subsConfigured(s)) { await join(ctx, user, send); return; }
-    if ((await tgMember(ctx, s, user.tg_id, true)) === false) { await send(T.notInChannel(s.subTelegram ?? ''), subsButtons(s)); return; }
+    // K17: obuna — rasm yuborilgandan keyin; tasdiqlansa chipta beriladi
+    if (subsConfigured(s) && (await tgMember(ctx, s, user.tg_id, true)) === false) {
+      await send(T.notInChannel(s.subTelegram ?? ''), subsButtons(s));
+      return;
+    }
     await markSubs(ctx, user.id);
-    await send(T.subsThanks, mainKeyboard());
-    await join(ctx, { ...user, subs_ok_at: new Date() }, send);
+    const p = await participantOf(ctx.db, user.id);
+    if (!p || p.status === 'cancelled') { await send(T.subsThanks, mainKeyboard()); await join(ctx, user, send); return; }
+    const r = await sendTicket(ctx, p.id);
+    if (r === 'sent') return;
+    if (r === 'pending') { await send(T.ticketSoon, mainKeyboard()); return; }
+    await showMine(ctx, user, send);
     return;
   }
 
@@ -147,16 +154,9 @@ async function join(ctx: Ctx, user: UserRow, send: Send): Promise<void> {
   const s = await ctx.settings.get();
   const st = contestOpen(s);
   if (st !== 'open') { await send(st === 'paused' ? s.pausedText : s.closedText, mainKeyboard()); return; }
-  // K15: obuna shartlari (Telegram kanal — tekshiriladi; Instagram/YouTube — tasdiqlash)
-  if (!(await subsOk(ctx, s, user))) { await askSubs(s, send); return; }
   if (user.registered_at && user.phone) { await send(T.takePhoto, cameraButton(ctx)); return; }
   await setState(ctx.db, user.id, 'await_name');
   await send(T.askName, nameKeyboard());
-}
-
-async function askSubs(s: PublicSettings, send: Send): Promise<void> {
-  await send(s.subText, subsButtons(s));
-  await send(T.subsHint, subsKeyboard());
 }
 
 async function showProfile(ctx: Ctx, user: UserRow, send: Send): Promise<void> {
