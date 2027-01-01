@@ -103,9 +103,11 @@ export function register(r: FastifyInstance, ctx: Ctx, need: Need, full: boolean
 
   /** Ishtirokchilar ro'yxati (qidiruv: raqam, ism, telefon, @username). */
   r.get('/participants', need('view'), async (req) => {
+    // bo'sh qiymat (`status=&q=`) — "hammasi" deb qabul qilinadi (BARFF admin shunday yuboradi)
+    const empty = (v: unknown) => (v === '' ? undefined : v);
     const q = z.object({
-      q: z.string().max(60).optional(),
-      status: z.enum(['active', 'suspicious', 'cancelled', 'all']).default('all'),
+      q: z.preprocess(empty, z.string().max(60).optional()),
+      status: z.preprocess(empty, z.enum(['active', 'suspicious', 'cancelled', 'all']).default('all')),
       page: z.coerce.number().int().min(1).max(10000).default(1),
       size: z.coerce.number().int().min(5).max(100).default(30),
     }).parse(req.query);

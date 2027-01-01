@@ -196,6 +196,10 @@ describe("to'liq oqim: bot → kamera → raqam", () => {
     expect(st.counts.active + st.counts.suspicious).toBe(1);
     const list = (await smy('GET', '/participants?q=Aziz')).json();
     expect(list.items[0]).toMatchObject({ code: 'BARFF-000001', name: 'Aziz Karimov', phone: '+998 90 123 45 67' });
+    // BARFF admin «Hammasi»: bo'sh status va qidiruv — xato emas
+    const allList = await smy('GET', '/participants?q=&status=&page=1&size=30');
+    expect(allList.statusCode, allList.body).toBe(200);
+    expect(allList.json().total).toBeGreaterThanOrEqual(1);
     // K14: g'olib aniqlash olib tashlangan
     expect((await smy('POST', '/draws', { title: 'Bosh sovrin', count: 1 })).statusCode).toBe(404);
     expect((await smy('GET', '/draws')).statusCode).toBe(404);
